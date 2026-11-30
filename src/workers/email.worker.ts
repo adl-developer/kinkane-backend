@@ -33,6 +33,7 @@ import {
 } from '../emails';
 import { notificationPreferencesService } from '../services/notification-preferences.service';
 import { logger } from '../lib/logger';
+import * as Sentry from '@sentry/node';
 
 // ── Job processor ─────────────────────────────────────────────────────────────
 
@@ -203,12 +204,35 @@ async function processEmailJob(job: Job): Promise<void> {
   }
 }
 
+/**
+ * Reports an email that has used up its retries to Sentry, so a Resend limit
+ * (rate_limit_exceeded, daily_quota_exceeded, monthly_quota_exceeded) or any
+ * other dropped email raises an issue instead of only a log line.
+ * Earlier attempts are skipped: they will be retried.
+ */
+export function reportFinalEmailFailure(
+  job: Pick<Job, 'id' | 'name' | 'attemptsMade' | 'opts'> | undefined,
+  err: Error & { resendErrorName?: string },
+): void {
+  if (!job || job.attemptsMade < (job.opts.attempts ?? 1)) return;
+  const resendError = err.resendErrorName ?? 'unknown';
+  Sentry.captureException(err, {
+    // One issue per job type and Resend error, not one per recipient.
+    fingerprint: ['email-job-failed', job.name, resendError],
+    tags: { email_job: job.name, resend_error: resendError },
+    extra: { jobId: job.id, attempts: job.attemptsMade },
+  });
+}
+
 // ── Worker lifecycle ──────────────────────────────────────────────────────────
 
 export function startEmailWorker(): Worker {
   const worker = new Worker('emails', processEmailJob, {
     connection: bullConnection,
-    concurrency: 5, // process up to 5 emails simultaneously — respects Resend rate limits
+    concurrency: 5,
+    // Resend's default API limit is 2 requests/second per team; concurrency alone
+    // let a burst (a newsletter) exceed it and drop emails after 3 rejected tries.
+    limiter: { max: 2, duration: 1000 },
   });
 
   worker.on('completed', (job) => {
@@ -227,6 +251,7 @@ export function startEmailWorker(): Worker {
       maxAttempts: job?.opts.attempts,
       error: err.message,
     });
+    reportFinalEmailFailure(job, err);
   });
 
   logger.info('Email worker started', { concurrency: 5 });

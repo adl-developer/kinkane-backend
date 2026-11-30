@@ -1,6 +1,13 @@
 # Changelog
 
 
+## 2026-11-30
+
+### Features
+
+* report server errors, slow requests and logs to Sentry ([2e2bbfc](https://adl.github.com/adl-developer/kinkane-backend/commit/2e2bbfca2a6e2512f4f4204e20cef2868050f5f9)) — [details](changelog/2026-11-30-sentry-error-monitoring.md)
+
+
 ## 2026-11-28
 
 ### Bug Fixes
