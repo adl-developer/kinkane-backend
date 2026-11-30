@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import * as Sentry from '@sentry/node';
 import { config } from '../config';
 import { scrubContext } from './log-scrubber';
 
@@ -44,6 +45,8 @@ function write(level: Level, message: string, context?: Context): void {
     ...context,
   };
   const entry = scrubContext(rawEntry);
+  // Same scrubbed fields go to Sentry Logs; a no-op when SENTRY_DSN is unset.
+  Sentry.logger[level](message, entry);
   const line = JSON.stringify(entry) + '\n';
   if (level === 'error' || level === 'warn') {
     process.stderr.write(line);
