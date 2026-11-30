@@ -44,7 +44,11 @@ export async function sendEmail(msg: EmailMessage): Promise<void> {
   });
 
   if (error) {
-    throw new Error(`Resend rejected email to ${msg.to}: ${error.name} — ${error.message}`);
+    // resendErrorName (e.g. daily_quota_exceeded) lets the worker report limit hits by type.
+    throw Object.assign(
+      new Error(`Resend rejected email to ${msg.to}: ${error.name} — ${error.message}`),
+      { resendErrorName: error.name },
+    );
   }
 
   if (!data) {
