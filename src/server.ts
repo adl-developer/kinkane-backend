@@ -1,3 +1,4 @@
+import './instrument';
 import app from './app';
 import { bootstrapFirstAdmin } from './services/admin/bootstrap.service';
 import { config } from './config';

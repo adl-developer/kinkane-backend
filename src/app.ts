@@ -1,4 +1,5 @@
 import express, { Request, Response, NextFunction } from 'express';
+import * as Sentry from '@sentry/node';
 import helmet from 'helmet';
 import cors from 'cors';
 import { createBullBoard } from '@bull-board/api';
@@ -182,6 +183,10 @@ app.use('/api', apiRoutes);
 app.use((_req: Request, res: Response) => {
   res.status(404).json({ error: 'Not found' });
 });
+
+// Reports 5xx errors to Sentry, then hands them on to the handler below.
+// Tagged 4xx errors are skipped: they are expected client mistakes.
+Sentry.setupExpressErrorHandler(app);
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
