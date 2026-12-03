@@ -4,7 +4,9 @@ import type { AdminRequest } from '../../middleware/admin-auth.middleware';
 import { adminAuthService } from '../../services/admin/auth.service';
 import { adminDashboardService } from '../../services/admin/dashboard.service';
 import { adminOrdersService } from '../../services/admin/orders.service';
-import { adminCustomersService } from '../../services/admin/customers.service';
+import { adminCustomersService, type AdminMembership } from '../../services/admin/customers.service';
+
+const MEMBERSHIP_LABELS: Record<AdminMembership, string> = { trial: 'Trial', plus: 'Plus Plan', free: 'Free Plan' };
 import { adminReportsService } from '../../services/admin/reports.service';
 import { adminModerationService } from '../../services/admin/moderation.service';
 import { adminSettingsService, BANNER_SLOTS } from '../../services/admin/settings.service';
@@ -336,11 +338,12 @@ export const adminController = {
     const result = await adminCustomersService.list({ ...parsed.data, limit: EXPORT_ROW_CAP, offset: 0 });
 
     const csv = csvDocument(
-      ['Customer', 'Email', 'Country', 'Orders', 'Total spent (minor units)', 'Last order', 'Status', 'Joined'],
+      ['Customer', 'Email', 'Country', 'Membership', 'Orders', 'Total spent (minor units)', 'Last order', 'Status', 'Joined'],
       result.customers.map((c) => [
         c.name,
         c.email,
         c.countryCode ?? '',
+        MEMBERSHIP_LABELS[c.membership],
         c.orders,
         c.totalSpentMinor,
         c.lastOrderAt ? new Date(c.lastOrderAt).toISOString() : '',

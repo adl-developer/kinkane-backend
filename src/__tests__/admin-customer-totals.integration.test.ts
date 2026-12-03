@@ -126,3 +126,60 @@ describeIfDb('admin Customers per-row totals', () => {
     expect(total).toBe(0);
   });
 });
+
+describeIfDb('admin Customers membership column', () => {
+  const PREFIX = 'admin-customer-membership-test-';
+
+  async function cleanUp(): Promise<void> {
+    // user_subscriptions cascades with the user.
+    await db.execute(sql`DELETE FROM users WHERE email LIKE ${PREFIX + '%'}`);
+  }
+
+  async function customer(key: string, sub: { tier: 'free' | 'plus'; status: string; trialEndsAt?: string } | null) {
+    const [{ id }] = await db.execute<{ id: number }>(sql`
+      INSERT INTO users (name, email) VALUES (${key}, ${`${PREFIX}${key}@example.com`}) RETURNING id
+    `);
+    if (sub) {
+      await db.execute(sql`
+        INSERT INTO user_subscriptions (user_id, tier, status, trial_ends_at)
+        VALUES (${id}, ${sub.tier}, ${sub.status}::subscription_status, ${sub.trialEndsAt ?? null})
+      `);
+    }
+  }
+
+  beforeAll(async () => {
+    ({ sql } = await import('drizzle-orm'));
+    ({ db } = await import('../db'));
+    ({ adminCustomersService: service } = await import('../services/admin/customers.service'));
+    await cleanUp();
+
+    const future = new Date(Date.now() + 30 * 86_400_000).toISOString();
+    const past = new Date(Date.now() - 86_400_000).toISOString();
+    await customer('trial', { tier: 'plus', status: 'trialing', trialEndsAt: future });
+    // Ran out, but the expiry cron has not flipped the row yet.
+    await customer('lapsed-trial', { tier: 'plus', status: 'trialing', trialEndsAt: past });
+    await customer('paid', { tier: 'plus', status: 'active', trialEndsAt: past });
+    await customer('past-due', { tier: 'plus', status: 'past_due' });
+    await customer('incomplete', { tier: 'plus', status: 'incomplete' });
+    await customer('expired', { tier: 'free', status: 'expired', trialEndsAt: past });
+    await customer('no-row', null);
+  });
+
+  afterAll(async () => {
+    if (db) await cleanUp();
+  });
+
+  it('reads Trial, Plus or Free from the current subscription', async () => {
+    const { customers } = await service.list({ q: PREFIX, limit: 20, offset: 0 });
+    const byName = Object.fromEntries(customers.map((c) => [c.name, c.membership]));
+    expect(byName).toEqual({
+      trial: 'trial',
+      'lapsed-trial': 'free',
+      paid: 'plus',
+      'past-due': 'plus',
+      incomplete: 'free',
+      expired: 'free',
+      'no-row': 'free',
+    });
+  });
+});

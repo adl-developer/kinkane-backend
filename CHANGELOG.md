@@ -7,6 +7,10 @@
 
 * report server errors, slow requests and logs to Sentry ([2e2bbfc](https://adl.github.com/adl-developer/kinkane-backend/commit/2e2bbfca2a6e2512f4f4204e20cef2868050f5f9)) — [details](changelog/2026-11-30-sentry-error-monitoring.md)
 
+### Bug Fixes
+
+* alert when emails are dropped and stop bursts exceeding Resend's send limit ([d5d863e](https://adl.github.com/adl-developer/kinkane-backend/commit/d5d863e7dfd4401a4219b3c44b2e0db1e7e3957b)) — [details](changelog/2026-11-30-email-failures-sentry-alerts.md)
+
 
 ## 2026-11-28
 
