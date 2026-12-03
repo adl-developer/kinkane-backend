@@ -908,6 +908,12 @@ const commerceSchemas = {
       email: { type: 'string', format: 'email' },
       countryCode: { type: 'string', nullable: true, description: 'Frozen at signup, not re-resolved on later logins.', example: 'GH' },
       joinedAt: { type: 'string', format: 'date-time' },
+      membership: {
+        type: 'string',
+        enum: ['trial', 'plus', 'free'],
+        description: 'What they are on right now. `trial`: free trial still running. `plus`: paid Plus, including a failed renewal still being retried and a cancellation that takes effect at period end. `free`: everyone else, including a trial that has just run out. Console labels: Trial / Plus Plan / Free Plan.',
+        example: 'plus',
+      },
       orders: { type: 'integer', description: 'Paid orders only.', example: 4 },
       totalSpentMinor: { type: 'integer', description: 'Lifetime paid total, minor units.', example: 18750 },
       lastOrderAt: { type: 'string', format: 'date-time', nullable: true },

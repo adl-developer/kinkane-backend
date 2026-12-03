@@ -38,6 +38,27 @@ const orderCount = sql<number>`(select count(*) from orders o where o.user_id = 
 const totalSpent = sql<number>`(select coalesce(sum(o.total_minor), 0) from orders o where o.user_id = ${customerId} and o.paid_at is not null)`;
 const lastOrderAt = sql<Date | null>`(select max(o.paid_at) from orders o where o.user_id = ${customerId} and o.paid_at is not null)`;
 
+export type AdminMembership = 'trial' | 'plus' | 'free';
+
+// What they are on right now. The Plus rule is entitlementsService's, so the
+// console agrees with what the app grants. A trial past its end date reads as
+// free even before the hourly expiry cron has flipped the row — but only where
+// expireTrialIfDue would flip it: a trialing row with billing attached (a lost
+// webhook) or no end date is never expired, so the app keeps it on Plus. No
+// row at all (older or odd accounts) is free — hence the coalesce.
+const membership = sql<AdminMembership>`coalesce((
+  select case
+    when s.status = 'trialing' then case
+      when s.stripe_subscription_id is not null or s.apple_original_transaction_id is not null then 'plus'
+      when s.trial_ends_at is null or s.trial_ends_at >= now() then 'trial'
+      else 'free'
+    end
+    when s.tier = 'plus' and s.status not in ('expired', 'incomplete') then 'plus'
+    else 'free'
+  end
+  from user_subscriptions s where s.user_id = ${customerId}
+), 'free')`;
+
 export const adminCustomersService = {
   async list(query: AdminCustomerQuery) {
     // Every query on this screen is scoped to real customers. A browser the web
@@ -71,6 +92,7 @@ export const adminCustomersService = {
           joinedAt: users.createdAt,
           blacklistedAt: users.blacklistedAt,
           blacklistReason: users.blacklistReason,
+          membership,
           orders: orderCount,
           totalSpentMinor: totalSpent,
           lastOrderAt,

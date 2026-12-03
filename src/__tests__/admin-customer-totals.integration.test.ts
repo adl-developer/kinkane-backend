@@ -126,3 +126,95 @@ describeIfDb('admin Customers per-row totals', () => {
     expect(total).toBe(0);
   });
 });
+
+describeIfDb('admin Customers membership column', () => {
+  const PREFIX = 'admin-customer-membership-test-';
+
+  async function cleanUp(): Promise<void> {
+    // user_subscriptions cascades with the user.
+    await db.execute(sql`DELETE FROM users WHERE email LIKE ${PREFIX + '%'}`);
+  }
+
+  async function customer(
+    key: string,
+    sub: { tier: 'free' | 'plus'; status: string; trialEndsAt?: string; stripeSubscriptionId?: string } | null,
+  ) {
+    const [{ id }] = await db.execute<{ id: number }>(sql`
+      INSERT INTO users (name, email) VALUES (${key}, ${`${PREFIX}${key}@example.com`}) RETURNING id
+    `);
+    if (sub) {
+      await db.execute(sql`
+        INSERT INTO user_subscriptions (user_id, tier, status, trial_ends_at, stripe_subscription_id)
+        VALUES (${id}, ${sub.tier}, ${sub.status}::subscription_status, ${sub.trialEndsAt ?? null}, ${sub.stripeSubscriptionId ?? null})
+      `);
+    }
+  }
+
+  beforeAll(async () => {
+    ({ sql } = await import('drizzle-orm'));
+    ({ db } = await import('../db'));
+    ({ adminCustomersService: service } = await import('../services/admin/customers.service'));
+    await cleanUp();
+
+    const future = new Date(Date.now() + 30 * 86_400_000).toISOString();
+    const past = new Date(Date.now() - 86_400_000).toISOString();
+    await customer('trial', { tier: 'plus', status: 'trialing', trialEndsAt: future });
+    // Ran out, but the expiry cron has not flipped the row yet.
+    await customer('lapsed-trial', { tier: 'plus', status: 'trialing', trialEndsAt: past });
+    await customer('paid', { tier: 'plus', status: 'active', trialEndsAt: past });
+    await customer('past-due', { tier: 'plus', status: 'past_due' });
+    await customer('incomplete', { tier: 'plus', status: 'incomplete' });
+    await customer('expired', { tier: 'free', status: 'expired', trialEndsAt: past });
+    await customer('no-row', null);
+    // Neither is ever expired by expireTrialIfDue, so the app keeps them on Plus.
+    await customer('paid-still-trialing', {
+      tier: 'plus',
+      status: 'trialing',
+      trialEndsAt: past,
+      stripeSubscriptionId: `sub_${PREFIX}lost-webhook`,
+    });
+    await customer('undated-trial', { tier: 'plus', status: 'trialing' });
+    await customer('cancelled', { tier: 'free', status: 'cancelled', trialEndsAt: past });
+  });
+
+  afterAll(async () => {
+    if (db) await cleanUp();
+  });
+
+  it('reads Trial, Plus or Free from the current subscription', async () => {
+    const { customers } = await service.list({ q: PREFIX, limit: 20, offset: 0 });
+    const byName = Object.fromEntries(customers.map((c) => [c.name, c.membership]));
+    expect(byName).toEqual({
+      trial: 'trial',
+      'lapsed-trial': 'free',
+      paid: 'plus',
+      'past-due': 'plus',
+      incomplete: 'free',
+      expired: 'free',
+      'no-row': 'free',
+      'paid-still-trialing': 'plus',
+      'undated-trial': 'trial',
+      cancelled: 'free',
+    });
+  });
+
+  it('exports Membership as a labelled column before Orders', async () => {
+    const { adminController } = await import('../controllers/admin/admin.controller');
+    let body = '';
+    const res = {
+      setHeader: () => res,
+      status: () => res,
+      send: (csv: string) => {
+        body = csv;
+        return res;
+      },
+    };
+    await adminController.customersExport({ query: { q: PREFIX } } as never, res as never);
+
+    const [header, ...rows] = body.trim().split(/\r?\n/).map((line) => line.split(','));
+    const col = header.indexOf('Membership');
+    expect(header[col + 1]).toBe('Orders');
+    const byName = Object.fromEntries(rows.map((r) => [r[0], r[col]]));
+    expect(byName).toMatchObject({ trial: 'Trial', paid: 'Plus Plan', 'no-row': 'Free Plan' });
+  });
+});
