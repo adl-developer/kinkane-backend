@@ -42,11 +42,17 @@ export type AdminMembership = 'trial' | 'plus' | 'free';
 
 // What they are on right now. The Plus rule is entitlementsService's, so the
 // console agrees with what the app grants. A trial past its end date reads as
-// free even before the hourly expiry cron has flipped the row. No row at all
-// (older or odd accounts) is free too — hence the coalesce.
+// free even before the hourly expiry cron has flipped the row — but only where
+// expireTrialIfDue would flip it: a trialing row with billing attached (a lost
+// webhook) or no end date is never expired, so the app keeps it on Plus. No
+// row at all (older or odd accounts) is free — hence the coalesce.
 const membership = sql<AdminMembership>`coalesce((
   select case
-    when s.status = 'trialing' then case when s.trial_ends_at > now() then 'trial' else 'free' end
+    when s.status = 'trialing' then case
+      when s.stripe_subscription_id is not null or s.apple_original_transaction_id is not null then 'plus'
+      when s.trial_ends_at is null or s.trial_ends_at >= now() then 'trial'
+      else 'free'
+    end
     when s.tier = 'plus' and s.status not in ('expired', 'incomplete') then 'plus'
     else 'free'
   end

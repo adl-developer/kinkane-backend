@@ -15,6 +15,7 @@ It is read from the customer's current `user_subscriptions` row by a subquery on
 
 Non-obvious decisions:
 - **A lapsed trial reads as Free right away.** The row is only switched from `trialing` to `expired` by an hourly cron, or when the user next opens the app. Without the date check, a trial that ended an hour ago would still show as Trial.
+- **Except where the app would never expire it.** The expiry step skips a trialing row that already has Stripe or Apple billing attached (a payment webhook was lost or arrived out of order), and a trialing row with no end date. Those users keep Plus in the app, so the console shows Plus Plan and Trial respectively rather than Free.
 - **Customers with no subscription row read as Free** rather than null, so the column always holds one of the three values.
 
 ## Out of scope
@@ -23,5 +24,5 @@ Non-obvious decisions:
 - The console UI column itself. The client team has been given a brief.
 
 ## Verification
-- Integration test (`admin-customer-totals.integration.test.ts`) against a scratch Postgres, with one customer for each case: active trial, lapsed-but-unflipped trial, paid, past_due, incomplete, expired, and no subscription row.
+- Integration test (`admin-customer-totals.integration.test.ts`) against a scratch Postgres, with one customer for each case: active trial, lapsed-but-unflipped trial, paid, past_due, incomplete, expired, cancelled, no subscription row, a paid user still marked trialing, and a trial with no end date. A second test drives the CSV export and checks Membership sits before Orders with the right labels.
 - Typecheck and the full unit suite pass.

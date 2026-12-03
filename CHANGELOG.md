@@ -1,6 +1,13 @@
 # Changelog
 
 
+## 2026-12-03
+
+### Features
+
+* show each customer's membership (Trial, Plus Plan or Free Plan) in the admin Customers list ([09c6314](https://adl.github.com/adl-developer/kinkane-backend/commit/09c6314af5a3993b3ba47f1d884a53b2f58dbfb2)) — [details](changelog/2026-12-03-admin-customers-membership.md)
+
+
 ## 2026-11-30
 
 ### Features

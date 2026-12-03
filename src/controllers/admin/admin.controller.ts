@@ -5,8 +5,6 @@ import { adminAuthService } from '../../services/admin/auth.service';
 import { adminDashboardService } from '../../services/admin/dashboard.service';
 import { adminOrdersService } from '../../services/admin/orders.service';
 import { adminCustomersService, type AdminMembership } from '../../services/admin/customers.service';
-
-const MEMBERSHIP_LABELS: Record<AdminMembership, string> = { trial: 'Trial', plus: 'Plus Plan', free: 'Free Plan' };
 import { adminReportsService } from '../../services/admin/reports.service';
 import { adminModerationService } from '../../services/admin/moderation.service';
 import { adminSettingsService, BANNER_SLOTS } from '../../services/admin/settings.service';
@@ -138,6 +136,8 @@ function badRequest(res: Response, error: z.ZodError): void {
 }
 
 const EXPORT_ROW_CAP = 5000;
+
+const MEMBERSHIP_LABELS: Record<AdminMembership, string> = { trial: 'Trial', plus: 'Plus Plan', free: 'Free Plan' };
 
 /**
  * Sets the download headers, and says so loudly when the export was truncated.

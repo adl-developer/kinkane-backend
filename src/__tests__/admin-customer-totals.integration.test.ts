@@ -135,14 +135,17 @@ describeIfDb('admin Customers membership column', () => {
     await db.execute(sql`DELETE FROM users WHERE email LIKE ${PREFIX + '%'}`);
   }
 
-  async function customer(key: string, sub: { tier: 'free' | 'plus'; status: string; trialEndsAt?: string } | null) {
+  async function customer(
+    key: string,
+    sub: { tier: 'free' | 'plus'; status: string; trialEndsAt?: string; stripeSubscriptionId?: string } | null,
+  ) {
     const [{ id }] = await db.execute<{ id: number }>(sql`
       INSERT INTO users (name, email) VALUES (${key}, ${`${PREFIX}${key}@example.com`}) RETURNING id
     `);
     if (sub) {
       await db.execute(sql`
-        INSERT INTO user_subscriptions (user_id, tier, status, trial_ends_at)
-        VALUES (${id}, ${sub.tier}, ${sub.status}::subscription_status, ${sub.trialEndsAt ?? null})
+        INSERT INTO user_subscriptions (user_id, tier, status, trial_ends_at, stripe_subscription_id)
+        VALUES (${id}, ${sub.tier}, ${sub.status}::subscription_status, ${sub.trialEndsAt ?? null}, ${sub.stripeSubscriptionId ?? null})
       `);
     }
   }
@@ -163,6 +166,15 @@ describeIfDb('admin Customers membership column', () => {
     await customer('incomplete', { tier: 'plus', status: 'incomplete' });
     await customer('expired', { tier: 'free', status: 'expired', trialEndsAt: past });
     await customer('no-row', null);
+    // Neither is ever expired by expireTrialIfDue, so the app keeps them on Plus.
+    await customer('paid-still-trialing', {
+      tier: 'plus',
+      status: 'trialing',
+      trialEndsAt: past,
+      stripeSubscriptionId: `sub_${PREFIX}lost-webhook`,
+    });
+    await customer('undated-trial', { tier: 'plus', status: 'trialing' });
+    await customer('cancelled', { tier: 'free', status: 'cancelled', trialEndsAt: past });
   });
 
   afterAll(async () => {
@@ -180,6 +192,29 @@ describeIfDb('admin Customers membership column', () => {
       incomplete: 'free',
       expired: 'free',
       'no-row': 'free',
+      'paid-still-trialing': 'plus',
+      'undated-trial': 'trial',
+      cancelled: 'free',
     });
+  });
+
+  it('exports Membership as a labelled column before Orders', async () => {
+    const { adminController } = await import('../controllers/admin/admin.controller');
+    let body = '';
+    const res = {
+      setHeader: () => res,
+      status: () => res,
+      send: (csv: string) => {
+        body = csv;
+        return res;
+      },
+    };
+    await adminController.customersExport({ query: { q: PREFIX } } as never, res as never);
+
+    const [header, ...rows] = body.trim().split(/\r?\n/).map((line) => line.split(','));
+    const col = header.indexOf('Membership');
+    expect(header[col + 1]).toBe('Orders');
+    const byName = Object.fromEntries(rows.map((r) => [r[0], r[col]]));
+    expect(byName).toMatchObject({ trial: 'Trial', paid: 'Plus Plan', 'no-row': 'Free Plan' });
   });
 });
