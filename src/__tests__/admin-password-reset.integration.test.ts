@@ -244,9 +244,9 @@ describeIfDb('admin console password reset', () => {
     expect(await bcrypt.compare(OLD_PASSWORD, await storedHash())).toBe(true);
   });
 
-  it('refuses a new password under 12 characters', async () => {
+  it('refuses a new password under 8 characters', async () => {
     const token = await requestToken();
-    expect((await post('/auth/reset-password', { token, newPassword: 'short' })).status).toBe(400);
+    expect((await post('/auth/reset-password', { token, newPassword: 'sevench' })).status).toBe(400);
     expect(await bcrypt.compare(OLD_PASSWORD, await storedHash())).toBe(true);
   });
 

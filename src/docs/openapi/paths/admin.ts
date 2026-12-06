@@ -83,7 +83,7 @@ export const adminPaths = {
       description: [
         'Requires the current password as well as the new one. Not ceremony: a console session lasts 12 hours, so an unattended laptop is a plausible way in, and without the check that is enough to lock the real owner out of an account that can suspend customers.',
         '',
-        'The new password must be at least 12 characters and must differ from the current one — a no-op change means somebody believes they have rotated a credential when they have not.',
+        'The new password must be at least 8 characters and must differ from the current one — a no-op change means somebody believes they have rotated a credential when they have not.',
         '',
         '**Every existing session for this admin is signed out, including the one making the call.** The response carries a fresh session (`token`, `expiresIn`, `admin` — the same shape as login); the console must swap it in, or its next request gets a 401.',
         '',
@@ -91,7 +91,7 @@ export const adminPaths = {
       ].join('\n'),
       requestBody: body(object({
         currentPassword: { type: 'string', example: '••••••••••••' },
-        newPassword: { type: 'string', minLength: 12, example: '••••••••••••••••' },
+        newPassword: { type: 'string', minLength: 8, example: '••••••••••••••••' },
       }, ['currentPassword', 'newPassword'])),
       responses: {
         200: json('Changed. Carries the replacement session.', object({
@@ -149,13 +149,13 @@ export const adminPaths = {
       description: [
         'Redeems the `token` from a reset email and sets the new password. The token works once.',
         '',
-        'The new password must be at least 12 characters. This does not sign the admin in — send them to the login screen afterwards.',
+        'The new password must be at least 8 characters. This does not sign the admin in — send them to the login screen afterwards.',
         '',
         '**Every existing console session for the admin is signed out.** If the reason for the reset is that somebody else has a session, this is what removes them.',
       ].join('\n'),
       requestBody: body(object({
         token: { type: 'string', example: '3f9c…' },
-        newPassword: { type: 'string', minLength: 12, example: '••••••••••••••••' },
+        newPassword: { type: 'string', minLength: 8, example: '••••••••••••••••' },
       }, ['token', 'newPassword'])),
       responses: {
         200: json('Password changed.', object({ reset: { type: 'boolean', example: true } })),
