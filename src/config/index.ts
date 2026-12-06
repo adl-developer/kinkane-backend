@@ -52,7 +52,7 @@ const envSchema = z.object({
   // and export the customer list. These come from the environment, where the
   // rest of the secrets already live.
   ADMIN_BOOTSTRAP_EMAIL: z.string().email().optional(),
-  ADMIN_BOOTSTRAP_PASSWORD: z.string().min(12).optional(),
+  ADMIN_BOOTSTRAP_PASSWORD: z.string().min(8).optional(),
   // 12 hours: a working day, so a session survives one but not a weekend. There
   // is no refresh token — signing back in is cheap, and a long-lived refresh
   // credential for an account that can export the customer list is not worth it.

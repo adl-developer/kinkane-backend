@@ -16,7 +16,7 @@ import type { Sql } from 'postgres';
 const ADMIN = { email: 'admin@authordigitallabs.com', name: 'Author Digital Labs' };
 
 /** Same floor as scripts/create-admin.ts. */
-const MIN_PASSWORD_LENGTH = 12;
+const MIN_PASSWORD_LENGTH = 8;
 
 /**
  * Inserts the admin if no account with that email exists yet.
