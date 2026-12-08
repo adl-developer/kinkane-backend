@@ -306,7 +306,7 @@ export const adminController = {
         t.name,
         t.username ?? '',
         t.email,
-        t.countryCode ?? '',
+        t.country ?? 'Unknown',
         t.referredBy?.name ?? '',
         t.invitesSent,
         t.clicks,
@@ -356,11 +356,13 @@ export const adminController = {
     // At most ~200 rows, so no cap is needed.
     const reach = await adminReferralsService.reach();
     if (parsed.data.view === 'continents') {
-      const csv = csvDocument(
-        ['Continent', 'Countries', 'Signups'],
-        reach.continents.map((c) => [c.name, c.countries, c.signups]),
-      );
-      return sendCsv(res, 'referral-continents', reach.continents.length, reach.continents.length, csv);
+      // The tile and listing count placed continents only, but a file should sum
+      // to the countries file, so countries we can't place get an Unknown row.
+      const unplaced = reach.countries.filter((c) => !c.continent);
+      const rows = reach.continents.map((c) => [c.name, c.countries, c.signups]);
+      if (unplaced.length) rows.push(['Unknown', unplaced.length, unplaced.reduce((n, c) => n + c.signups, 0)]);
+      const csv = csvDocument(['Continent', 'Countries', 'Signups'], rows);
+      return sendCsv(res, 'referral-continents', rows.length, rows.length, csv);
     }
 
     const csv = csvDocument(

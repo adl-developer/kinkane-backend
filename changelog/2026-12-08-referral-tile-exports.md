@@ -16,8 +16,8 @@ All of them use the normal admin Bearer token.
 ## Columns
 
 - **Referrals Sent:** Sender, Sender username, Sender email, Sender country, Receiver, Receiver username, Receiver email, Receiver country, Signed up, Verified (Yes/No). Countries are full names, or `Unknown`.
-- **Countries:** Country, Code, Continent, Signups. **Continents:** Continent, Countries, Signups.
-- **Travellers:** Name, Username, Email, Country (ISO code), Referred by, Sent, Link clicks, Signed up, Verified, Not verified, Countries reached, Points, Joined.
+- **Countries:** Country, Code, Continent, Signups. **Continents:** Continent, Countries, Signups, plus an `Unknown` row when some countries have no continent, so both files add up to the same signups. The on-screen list still leaves those countries out, so it matches the tile.
+- **Travellers:** Name, Username, Email, Country (full name, or `Unknown`), Referred by, Sent, Link clicks, Signed up, Verified, Not verified, Countries reached, Points, Joined.
 
 ## Decisions
 
@@ -26,10 +26,14 @@ All of them use the normal admin Bearer token.
 - **The exports follow what is on screen.** Search (`q`) and, for Travellers, sort apply exactly as they do on the listing. This matches the Orders and Customers exports.
 - **The cap is the same 5,000 rows.** If an export is ever cut short, the filename says `FIRST-N-OF-M` and the `X-Truncated` header is set. That uses the shared helper the other exports use. Countries and continents have at most about 200 rows, so they are never capped.
 
+## Follow-up from review
+
+- The Travellers listing (`GET /referrals/travellers`) now also returns `country`, the full name, next to `countryCode`. This is an additive field. The export uses it, so it matches the screen and the Sent export.
+- The tests now read the CSV with a parser that handles quoted fields. They also check that a non-default sort changes the export's order.
+
 ## Out of scope
 
 - No export for the Weekly Referrals or Cumulative Signups charts. Only the tile tables were asked for.
-- The Travellers export gives the country as an ISO code, not a full name, because the listing endpoint returns only the code. This is the same as the Customers export.
 
 ## Verification
 

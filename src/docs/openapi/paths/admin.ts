@@ -424,6 +424,7 @@ export const adminPaths = {
             username: { type: 'string', nullable: true, example: 'kwame' },
             email: { type: 'string', example: 'kwame@example.com' },
             countryCode: { type: 'string', nullable: true, example: 'GH' },
+            country: { type: 'string', nullable: true, description: 'Full name of `countryCode`. Null when we could not place them.', example: 'Ghana' },
             city: { type: 'string', nullable: true, example: 'Accra' },
             joinedAt: { type: 'string', format: 'date-time' },
             referredBy: {
@@ -520,7 +521,7 @@ export const adminPaths = {
     get: {
       tags: [TAG],
       summary: 'Export Travellers as CSV (Travellers tile)',
-      description: 'The Travellers table as a CSV, with the **same search and sort** as the listing. Capped at 5,000 rows, with the same truncation headers and filename as the orders export. Country is the ISO code. The Successful Signups tile exports through `/admin/console/customers/export?referred=successful`.',
+      description: 'The Travellers table as a CSV, with the **same search and sort** as the listing. Capped at 5,000 rows, with the same truncation headers and filename as the orders export. Country is the full name (`Unknown` when we could not place them). The Successful Signups tile exports through `/admin/console/customers/export?referred=successful`.',
       parameters: [
         param('q', 'query', { type: 'string', maxLength: 200 }, 'Same search as the listing.'),
         param('sort', 'query', { type: 'string', enum: ['points', 'signups', 'recent'], default: 'points' }, 'Same ordering as the listing.'),
@@ -559,7 +560,7 @@ export const adminPaths = {
     get: {
       tags: [TAG],
       summary: 'Export countries or continents reached as CSV (Countries Reached tile)',
-      description: 'The tile shows two lists, so each downloads on its own: `view=countries` (default; country, code, continent, signups) or `view=continents` (continent, countries, signups). Sorted by signups, most first. No cap: there are at most ~200 rows.',
+      description: 'The tile shows two lists, so each downloads on its own: `view=countries` (default; country, code, continent, signups) or `view=continents` (continent, countries, signups). Sorted by signups, most first. The continents file ends with an `Unknown` row when some countries have no continent, so both files sum to the same signups. No cap: there are at most ~200 rows.',
       parameters: [
         param('view', 'query', { type: 'string', enum: ['countries', 'continents'], default: 'countries' }, 'Which list to export.'),
       ],

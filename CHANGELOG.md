@@ -1,6 +1,13 @@
 # Changelog
 
 
+## 2026-12-08
+
+### Features
+
+* let admins download each referral tile's table as a spreadsheet ([da1569d](https://adl.github.com/adl-developer/kinkane-backend/commit/da1569d5acc5c3e632cb76b921cb75f3fa3507e6)) — [details](changelog/2026-12-08-referral-tile-exports.md)
+
+
 ## 2026-12-06
 
 ### Bug Fixes

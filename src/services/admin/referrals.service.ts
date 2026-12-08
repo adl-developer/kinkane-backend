@@ -93,6 +93,10 @@ const points = sql<number>`coalesce((
   where p.user_id = ${outerUserId} and p.state = 'counted'
 ), 0)::int`;
 
+const countryFullName = sql<string | null>`(
+  select k.name from countries k where k.code = "users"."country_code"
+)`;
+
 const referredById = sql<number | null>`(
   select r.referrer_user_id from referrals r
   where r.referred_user_id = ${outerUserId} and r.status = 'active'
@@ -192,6 +196,7 @@ export const adminReferralsService = {
           username: users.username,
           email: users.email,
           countryCode: users.countryCode,
+          countryFullName,
           city: users.city,
           joinedAt: users.createdAt,
           referredById,
@@ -212,8 +217,9 @@ export const adminReferralsService = {
     ]);
 
     return {
-      travellers: rows.map(({ referredById: id, referredByName: name, ...r }) => ({
+      travellers: rows.map(({ referredById: id, referredByName: name, countryFullName: seeded, ...r }) => ({
         ...r,
+        country: countryName(r.countryCode, seeded),
         // Floored like the app's own invite screen: a forwarded or copied link
         // brings signups with no recorded send. Display only.
         invitesSent: Math.max(r.invitesSent, r.signups),
