@@ -1,5 +1,9 @@
 import { readFileSync } from 'fs';
 import * as dotenv from 'dotenv';
+import express from 'express';
+import jwt from 'jsonwebtoken';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 
 /**
@@ -68,6 +72,7 @@ describeIfDb('admin referral analytics and Travellers', () => {
   async function cleanUp(): Promise<void> {
     // Cascades through codes, clicks, invites, referrals and points.
     await db.execute(sql`DELETE FROM users WHERE email LIKE ${EMAIL_PREFIX + '%'}`);
+    await db.execute(sql`DELETE FROM admins WHERE email LIKE ${EMAIL_PREFIX + '%'}`);
   }
 
   async function user(key: string, name: string, country: string | null): Promise<number> {
@@ -338,5 +343,122 @@ describeIfDb('admin referral analytics and Travellers', () => {
       adminCustomersService.list({ referred: 'successful', limit: 1, offset: 0 }),
     ]);
     expect(all.total).toBe(totals.successful);
+  });
+
+  describe('CSV exports, over HTTP', () => {
+    let server: Server;
+    let base: string;
+    let token: string;
+
+    beforeAll(async () => {
+      const { default: adminRoutes } = await import('../routes/admin');
+      const { config } = await import('../config');
+      const [admin] = await db.execute<{ id: number }>(sql`
+        INSERT INTO admins (name, email, password_hash) VALUES ('Ama', ${EMAIL_PREFIX + 'admin@example.com'}, 'x')
+        RETURNING id
+      `);
+      const app = express();
+      app.use('/admin/console', adminRoutes);
+      server = app.listen(0);
+      await new Promise((resolve) => server.once('listening', resolve));
+      base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      token = jwt.sign(
+        { sub: admin.id, email: EMAIL_PREFIX + 'admin@example.com', kind: 'admin', iat: Math.floor(Date.now() / 1000) - 60 },
+        config.jwt.adminSecret!,
+        { expiresIn: 3600 },
+      );
+    });
+
+    afterAll(async () => {
+      await new Promise((resolve) => server?.close(resolve));
+    });
+
+    /** Rows of fields, honouring quotes, so a comma or newline inside a name cannot skew the checks. */
+    function parseCsv(text: string): string[][] {
+      const rows: string[][] = [];
+      let row: string[] = [];
+      let field = '';
+      let quoted = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (quoted) {
+          if (ch === '"' && text[i + 1] === '"') { field += '"'; i++; }
+          else if (ch === '"') quoted = false;
+          else field += ch;
+        } else if (ch === '"') quoted = true;
+        else if (ch === ',') { row.push(field); field = ''; }
+        else if (ch === '\n') { row.push(field.replace(/\r$/, '')); rows.push(row); row = []; field = ''; }
+        else field += ch;
+      }
+      if (field || row.length) rows.push([...row, field]);
+      return rows;
+    }
+
+    async function csv(path: string, bearer: string | null = token) {
+      const res = await fetch(`${base}/admin/console${path}`, { headers: bearer ? { authorization: `Bearer ${bearer}` } : {} });
+      const rows = res.status === 200 ? parseCsv((await res.text()).replace(/^\uFEFF/, '')) : [];
+      return { res, header: rows[0]?.join(','), rows: rows.slice(1) };
+    }
+
+    it('parses quoted commas, quotes and newlines', () => {
+      expect(parseCsv('a,"b, c","d ""e""\r\nf"\r\n1,2,3\r\n')).toEqual([['a', 'b, c', 'd "e"\r\nf'], ['1', '2', '3']]);
+    });
+
+    it('needs an admin session', async () => {
+      expect((await csv('/referrals/travellers/export', null)).res.status).toBe(401);
+    });
+
+    it('exports the Travellers table with the same search and sort', async () => {
+      const { res, header, rows } = await csv(`/referrals/travellers/export?q=${EMAIL_PREFIX}`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/csv');
+      expect(header).toBe('Name,Username,Email,Country,Referred by,Sent,Link clicks,Signed up,Verified,Not verified,Countries reached,Points,Joined');
+      const { total } = await service.travellers({ q: EMAIL_PREFIX, sort: 'points', limit: 100, offset: 0 });
+      expect(rows).toHaveLength(total);
+      // Full country name, as the screen shows.
+      expect(rows.find((r) => r[0] === 'Bayo Adeyemi')?.[3]).toBe('Nigeria');
+
+      // A non-default sort reaches the query: each order matches the listing's.
+      for (const sort of ['points', 'recent'] as const) {
+        const { rows: sorted } = await csv(`/referrals/travellers/export?q=${EMAIL_PREFIX}&sort=${sort}`);
+        const { travellers } = await service.travellers({ q: EMAIL_PREFIX, sort, limit: 100, offset: 0 });
+        expect(sorted.map((r) => r[2])).toEqual(travellers.map((t) => t.email));
+      }
+      const byPoints = (await csv(`/referrals/travellers/export?q=${EMAIL_PREFIX}&sort=points`)).rows.map((r) => r[2]);
+      const byRecent = (await csv(`/referrals/travellers/export?q=${EMAIL_PREFIX}&sort=recent`)).rows.map((r) => r[2]);
+      expect(byRecent).not.toEqual(byPoints);
+
+      expect((await csv('/referrals/travellers/export?sort=nope')).res.status).toBe(400);
+    });
+
+    it('exports every referral sent, by full country name', async () => {
+      const { res, header, rows } = await csv(`/referrals/list/export?q=${EMAIL_PREFIX}`);
+      expect(res.status).toBe(200);
+      expect(header).toBe('Sender,Sender username,Sender email,Sender country,Receiver,Receiver username,Receiver email,Receiver country,Signed up,Verified');
+      expect(rows).toHaveLength(3);
+      const claire = rows.find((r) => r[4] === 'Claire Martin')!;
+      expect(claire[3]).toBe('Nigeria');
+      expect(claire[7]).toBe('France');
+      expect(claire[9]).toBe('Yes');
+    });
+
+    it('exports countries and continents as separate files that sum to the same signups', async () => {
+      const { totals } = await service.analytics();
+      const countries = await csv('/referrals/countries/export');
+      expect(countries.header).toBe('Country,Code,Continent,Signups');
+      expect(countries.rows).toHaveLength(totals.countries);
+
+      const continents = await csv('/referrals/countries/export?view=continents');
+      expect(continents.header).toBe('Continent,Countries,Signups');
+      expect(continents.res.headers.get('content-disposition')).toContain('referral-continents');
+      // Placed continents match the tile; an Unknown row may follow for the rest.
+      const placed = continents.rows.filter((r) => r[0] !== 'Unknown');
+      expect(placed).toHaveLength(totals.continents);
+      const sum = (rows: string[][], col: number) => rows.reduce((n, r) => n + Number(r[col]), 0);
+      expect(sum(continents.rows, 2)).toBe(sum(countries.rows, 3));
+      expect(sum(continents.rows, 1)).toBe(countries.rows.length);
+
+      expect((await csv('/referrals/countries/export?view=cities')).res.status).toBe(400);
+    });
   });
 });

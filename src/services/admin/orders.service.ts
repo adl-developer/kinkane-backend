@@ -1,7 +1,9 @@
 import { and, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
-import { db } from '../../db';
+import { db, type Tx } from '../../db';
 import { orders, orderItems, users } from '../../db/schema';
 import { ADMIN_ORDER_TABS, orderCustomerName, tabForStatus, type AdminOrderTab } from './dashboard.service';
+
+type DbHandle = typeof db | Tx;
 
 export interface AdminOrderQuery {
   tab: AdminOrderTab;
@@ -42,11 +44,11 @@ export const adminOrdersService = {
    * the design puts a number on each, and one grouped scan is cheaper than five
    * separate count queries.
    */
-  async list(query: AdminOrderQuery) {
+  async list(query: AdminOrderQuery, handle: DbHandle = db) {
     const where = whereFor(query);
 
     const [rows, [total], byStatus] = await Promise.all([
-      db
+      handle
         .select({
           id: orders.id,
           reference: orders.reference,
@@ -75,11 +77,11 @@ export const adminOrdersService = {
         .from(orders)
         .leftJoin(users, eq(users.id, orders.userId))
         .where(where)
-        .orderBy(desc(orders.createdAt))
+        .orderBy(desc(orders.createdAt), desc(orders.id))
         .limit(query.limit)
         .offset(query.offset),
-      db.select({ n: sql<number>`count(*)` }).from(orders).where(where),
-      db
+      handle.select({ n: sql<number>`count(*)` }).from(orders).where(where),
+      handle
         .select({ status: orders.status, n: sql<number>`count(*)` })
         .from(orders)
         .groupBy(orders.status),

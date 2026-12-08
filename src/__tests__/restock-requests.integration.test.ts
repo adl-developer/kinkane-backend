@@ -366,7 +366,7 @@ describeIfDb('restock requests', () => {
     });
 
     it('exports one row per request in the current filter', async () => {
-      const { rows, total } = await admin.exportRows({ q, status: 'pending' }, 5000);
+      const { rows, total } = await admin.exportRows({ q, status: 'pending', limit: 5000, offset: 0 });
       expect(total).toBe(5);
       expect(rows.every((r) => r.status === 'pending')).toBe(true);
       expect(rows[0]).toMatchObject({ author: 'Tommy Orange' });

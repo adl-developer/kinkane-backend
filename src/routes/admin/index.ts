@@ -93,6 +93,10 @@ router.get('/referrals/analytics', wrapHttp(adminController.referralAnalytics));
 router.get('/referrals/travellers', wrapHttp(adminController.referralTravellers));
 router.get('/referrals/list', wrapHttp(adminController.referralList));
 router.get('/referrals/countries', wrapHttp(adminController.referralCountries));
+// The Successful Signups tile exports through /customers/export?referred=successful.
+router.get('/referrals/travellers/export', wrapHttp(adminController.referralTravellersExport));
+router.get('/referrals/list/export', wrapHttp(adminController.referralListExport));
+router.get('/referrals/countries/export', wrapHttp(adminController.referralCountriesExport));
 
 // ── Restock requests ──────────────────────────────────────────────────────────
 // "Request Restock" presses from the shop. Marking one fulfilled changes nothing
