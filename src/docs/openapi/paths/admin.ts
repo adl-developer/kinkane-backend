@@ -277,9 +277,9 @@ export const adminPaths = {
       tags: [TAG],
       summary: 'Export orders as CSV',
       description: [
-        'Exports **the current filter**, not everything — what downloads is what the operator is looking at. Capped at 5,000 rows, because an unbounded export of a growing table is a way to take the server down from a button.',
+        'Exports **the current filter**, not everything — what downloads is what the operator is looking at. **Every matching row, no cap.** The file is streamed 500 rows at a time, so a long list only takes longer; neither any single query nor server memory grows with it.',
         '',
-        '**A truncated export says so.** `X-Total-Rows`, `X-Exported-Rows` and `X-Truncated` come back as headers, and the filename itself becomes `…-FIRST-5000-OF-12345.csv` — because the filename is the only part an operator clicking a download button ever sees, and a silently truncated list is one they will believe is complete.',
+        'Every page reads from one database snapshot, so orders placed during the download neither repeat nor push a row out. `X-Total-Rows` gives the row count up front. If the export fails after the download has started, the connection is cut, so the browser reports a failed download instead of saving a partial file.',
         '',
         'Fields beginning `=`, `+`, `-` or `@` are prefixed with an apostrophe so a spreadsheet cannot execute a customer-supplied value as a formula. The file carries a UTF-8 BOM so Excel on Windows renders non-ASCII names correctly.',
       ].join('\n'),
@@ -521,7 +521,7 @@ export const adminPaths = {
     get: {
       tags: [TAG],
       summary: 'Export Travellers as CSV (Travellers tile)',
-      description: 'The Travellers table as a CSV, with the **same search and sort** as the listing. Capped at 5,000 rows, with the same truncation headers and filename as the orders export. Country is the full name (`Unknown` when we could not place them). The Successful Signups tile exports through `/admin/console/customers/export?referred=successful`.',
+      description: 'The Travellers table as a CSV, with the **same search and sort** as the listing. Streamed in full with no cap, like the orders export. Country is the full name (`Unknown` when we could not place them). The Successful Signups tile exports through `/admin/console/customers/export?referred=successful`.',
       parameters: [
         param('q', 'query', { type: 'string', maxLength: 200 }, 'Same search as the listing.'),
         param('sort', 'query', { type: 'string', enum: ['points', 'signups', 'recent'], default: 'points' }, 'Same ordering as the listing.'),
@@ -541,7 +541,7 @@ export const adminPaths = {
     get: {
       tags: [TAG],
       summary: 'Export referrals sent as CSV (Total Referrals Sent tile)',
-      description: 'One row per referral, newest first, with the **same search** as the listing. Countries are full names (`Unknown` when we could not place the person). Capped at 5,000 rows like the other exports.',
+      description: 'One row per referral, newest first, with the **same search** as the listing. Countries are full names (`Unknown` when we could not place the person). Streamed in full with no cap, like the other exports.',
       parameters: [
         param('q', 'query', { type: 'string', maxLength: 200 }, 'Same search as the listing.'),
       ],
@@ -617,7 +617,7 @@ export const adminPaths = {
     get: {
       tags: [TAG],
       summary: 'Export customers as CSV',
-      description: 'Same rules as the orders export: current filter, 5,000-row cap, formula-injection safe, BOM-prefixed.',
+      description: 'Same rules as the orders export: current filter, every row streamed with no cap, formula-injection safe, BOM-prefixed.',
       parameters: [param('q', 'query', { type: 'string', maxLength: 200 }, 'Same search as the listing.')],
       responses: {
         200: {
@@ -916,7 +916,7 @@ export const adminPaths = {
     get: {
       tags: [TAG],
       summary: 'Export restock requests as CSV',
-      description: 'One row per request in **the current tab and search**, newest first. Capped at 5,000 rows, with the same truncation headers and filename as the other exports. Columns: Reference, Requested, Title, Author, Format, ISBN, Customer, Email, Signed in, Status, Fulfilled.',
+      description: 'One row per request in **the current tab and search**, newest first. Streamed in full with no cap, like the other exports. Columns: Reference, Requested, Title, Author, Format, ISBN, Customer, Email, Signed in, Status, Fulfilled.',
       parameters: [
         param('status', 'query', { type: 'string', enum: ['all', 'pending', 'fulfilled'], default: 'all' }, 'Same tab as the listing.'),
         param('q', 'query', { type: 'string', maxLength: 200 }, 'Same search as the listing.'),

@@ -24,7 +24,7 @@ All of them use the normal admin Bearer token.
 - **Signups reuses the Customers export.** That tile already shows the Customers table filtered to verified referral signups, and its export already accepts the same filter, so a second endpoint would only duplicate it.
 - **Countries Reached is one endpoint with two views.** The tile shows two lists side by side with different columns, so each downloads as its own file.
 - **The exports follow what is on screen.** Search (`q`) and, for Travellers, sort apply exactly as they do on the listing. This matches the Orders and Customers exports.
-- **The cap is the same 5,000 rows.** If an export is ever cut short, the filename says `FIRST-N-OF-M` and the `X-Truncated` header is set. That uses the shared helper the other exports use. Countries and continents have at most about 200 rows, so they are never capped.
+- **No cap.** These were first built with the shared 5,000-row cap. A later change the same day streams every admin export in full; see `2026-12-08-streamed-admin-exports.md`. Countries and continents have at most about 200 rows, so they are built in one go.
 
 ## Follow-up from review
 

@@ -12,7 +12,7 @@ import { adminNotificationsService } from '../../services/admin/notifications.se
 import { adminShippingMarginService } from '../../services/admin/shipping-margin.service';
 import { adminReferralsService } from '../../services/admin/referrals.service';
 import { adminRestockRequestsService } from '../../services/admin/restock-requests.service';
-import { csvDocument } from '../../lib/csv';
+import { sendCsv, streamCsv } from '../../lib/csv-export';
 import { formatMinor } from '../../lib/money';
 import { logger } from '../../lib/logger';
 
@@ -140,33 +140,7 @@ function badRequest(res: Response, error: z.ZodError): void {
   res.status(400).json({ error: error.flatten().fieldErrors });
 }
 
-const EXPORT_ROW_CAP = 5000;
-
 const MEMBERSHIP_LABELS: Record<AdminMembership, string> = { trial: 'Trial', plus: 'Plus Plan', free: 'Free Plan' };
-
-/**
- * Sets the download headers, and says so loudly when the export was truncated.
- *
- * The cap protects the server, but a silently truncated export is worse than a
- * refused one: an operator who asks for 12,000 customers, receives 5,000 and is
- * told nothing will believe they are holding the whole list. The header is there
- * for API callers, and the **filename** carries it too, because that is the only
- * part an operator clicking a download button ever actually sees.
- */
-function sendCsv(res: Response, name: string, rows: number, total: number, csv: string): void {
-  const truncated = total > rows;
-  const stamp = new Date().toISOString().slice(0, 10);
-  const filename = truncated
-    ? `kinkane-${name}-${stamp}-FIRST-${rows}-OF-${total}.csv`
-    : `kinkane-${name}-${stamp}.csv`;
-
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-  res.setHeader('X-Total-Rows', String(total));
-  res.setHeader('X-Exported-Rows', String(rows));
-  if (truncated) res.setHeader('X-Truncated', 'true');
-  res.status(200).send(csv);
-}
 
 export const adminController = {
   /** POST /admin/auth/login */
@@ -298,28 +272,27 @@ export const adminController = {
     const parsed = travellersQuerySchema.safeParse(req.query);
     if (!parsed.success) return badRequest(res, parsed.error);
 
-    const result = await adminReferralsService.travellers({ ...parsed.data, limit: EXPORT_ROW_CAP, offset: 0 });
-
-    const csv = csvDocument(
-      ['Name', 'Username', 'Email', 'Country', 'Referred by', 'Sent', 'Link clicks', 'Signed up', 'Verified', 'Not verified', 'Countries reached', 'Points', 'Joined'],
-      result.travellers.map((t) => [
-        t.name,
-        t.username ?? '',
-        t.email,
-        t.country ?? 'Unknown',
-        t.referredBy?.name ?? '',
-        t.invitesSent,
-        t.clicks,
-        t.signups,
-        t.successful,
-        t.pending,
-        t.countriesReached,
-        t.points,
-        t.joinedAt.toISOString(),
-      ]),
-    );
-
-    sendCsv(res, 'referral-travellers', result.travellers.length, result.total, csv);
+    await streamCsv(res, 'referral-travellers', ['Name', 'Username', 'Email', 'Country', 'Referred by', 'Sent', 'Link clicks', 'Signed up', 'Verified', 'Not verified', 'Countries reached', 'Points', 'Joined'], async (tx, limit, offset) => {
+      const result = await adminReferralsService.travellers({ ...parsed.data, limit, offset }, tx);
+      return {
+        total: result.total,
+        rows: result.travellers.map((t) => [
+          t.name,
+          t.username ?? '',
+          t.email,
+          t.country ?? 'Unknown',
+          t.referredBy?.name ?? '',
+          t.invitesSent,
+          t.clicks,
+          t.signups,
+          t.successful,
+          t.pending,
+          t.countriesReached,
+          t.points,
+          t.joinedAt.toISOString(),
+        ]),
+      };
+    });
   },
 
   /** GET /admin/console/referrals/list/export — the Referrals Sent table, same search. */
@@ -327,25 +300,24 @@ export const adminController = {
     const parsed = referralListQuerySchema.safeParse(req.query);
     if (!parsed.success) return badRequest(res, parsed.error);
 
-    const result = await adminReferralsService.referrals({ ...parsed.data, limit: EXPORT_ROW_CAP, offset: 0 });
-
-    const csv = csvDocument(
-      ['Sender', 'Sender username', 'Sender email', 'Sender country', 'Receiver', 'Receiver username', 'Receiver email', 'Receiver country', 'Signed up', 'Verified'],
-      result.referrals.map((r) => [
-        r.sender.name,
-        r.sender.username ?? '',
-        r.sender.email,
-        r.sender.country ?? 'Unknown',
-        r.receiver.name,
-        r.receiver.username ?? '',
-        r.receiver.email,
-        r.receiver.country ?? 'Unknown',
-        r.signedUpAt.toISOString(),
-        r.verified ? 'Yes' : 'No',
-      ]),
-    );
-
-    sendCsv(res, 'referrals-sent', result.referrals.length, result.total, csv);
+    await streamCsv(res, 'referrals-sent', ['Sender', 'Sender username', 'Sender email', 'Sender country', 'Receiver', 'Receiver username', 'Receiver email', 'Receiver country', 'Signed up', 'Verified'], async (tx, limit, offset) => {
+      const result = await adminReferralsService.referrals({ ...parsed.data, limit, offset }, tx);
+      return {
+        total: result.total,
+        rows: result.referrals.map((r) => [
+          r.sender.name,
+          r.sender.username ?? '',
+          r.sender.email,
+          r.sender.country ?? 'Unknown',
+          r.receiver.name,
+          r.receiver.username ?? '',
+          r.receiver.email,
+          r.receiver.country ?? 'Unknown',
+          r.signedUpAt.toISOString(),
+          r.verified ? 'Yes' : 'No',
+        ]),
+      };
+    });
   },
 
   /** GET /admin/console/referrals/countries/export?view=countries|continents */
@@ -361,15 +333,15 @@ export const adminController = {
       const unplaced = reach.countries.filter((c) => !c.continent);
       const rows = reach.continents.map((c) => [c.name, c.countries, c.signups]);
       if (unplaced.length) rows.push(['Unknown', unplaced.length, unplaced.reduce((n, c) => n + c.signups, 0)]);
-      const csv = csvDocument(['Continent', 'Countries', 'Signups'], rows);
-      return sendCsv(res, 'referral-continents', rows.length, rows.length, csv);
+      return sendCsv(res, 'referral-continents', ['Continent', 'Countries', 'Signups'], rows);
     }
 
-    const csv = csvDocument(
+    sendCsv(
+      res,
+      'referral-countries',
       ['Country', 'Code', 'Continent', 'Signups'],
       reach.countries.map((c) => [c.name, c.code, c.continent ?? '', c.signups]),
     );
-    sendCsv(res, 'referral-countries', reach.countries.length, reach.countries.length, csv);
   },
 
   /** GET /admin/orders/export */
@@ -378,33 +350,31 @@ export const adminController = {
     if (!parsed.success) return badRequest(res, parsed.error);
 
     // Exports the current filter rather than everything, so what downloads is
-    // what the operator is looking at. Capped: an unbounded export of a growing
-    // table is a way to take the server down from a button.
-    const result = await adminOrdersService.list({ ...parsed.data, limit: EXPORT_ROW_CAP, offset: 0 });
-
-    const csv = csvDocument(
-      ['Reference', 'Placed', 'Paid', 'Customer', 'Email', 'Phone', 'Status', 'Items', 'Currency', 'Subtotal', 'Discount', 'Shipping', 'Tax', 'Total', 'Ship to', 'Country'],
-      result.orders.map((o) => [
-        o.reference,
-        o.placedAt?.toISOString() ?? '',
-        o.paidAt?.toISOString() ?? '',
-        o.customerName ?? '',
-        o.contactEmail,
-        o.contactPhone ?? '',
-        o.status,
-        o.itemCount,
-        o.currency,
-        formatMinor(o.subtotalMinor, o.currency),
-        formatMinor(o.discountMinor, o.currency),
-        formatMinor(o.shippingMinor, o.currency),
-        formatMinor(o.taxMinor, o.currency),
-        formatMinor(o.totalMinor, o.currency),
-        [o.shippingLine1, o.shippingLine2, o.shippingCity, o.shippingPostcode].filter(Boolean).join(', '),
-        o.shippingCountryCode,
-      ]),
-    );
-
-    sendCsv(res, 'orders', result.orders.length, result.total, csv);
+    // what the operator is looking at.
+    await streamCsv(res, 'orders', ['Reference', 'Placed', 'Paid', 'Customer', 'Email', 'Phone', 'Status', 'Items', 'Currency', 'Subtotal', 'Discount', 'Shipping', 'Tax', 'Total', 'Ship to', 'Country'], async (tx, limit, offset) => {
+      const result = await adminOrdersService.list({ ...parsed.data, limit, offset }, tx);
+      return {
+        total: result.total,
+        rows: result.orders.map((o) => [
+          o.reference,
+          o.placedAt?.toISOString() ?? '',
+          o.paidAt?.toISOString() ?? '',
+          o.customerName ?? '',
+          o.contactEmail,
+          o.contactPhone ?? '',
+          o.status,
+          o.itemCount,
+          o.currency,
+          formatMinor(o.subtotalMinor, o.currency),
+          formatMinor(o.discountMinor, o.currency),
+          formatMinor(o.shippingMinor, o.currency),
+          formatMinor(o.taxMinor, o.currency),
+          formatMinor(o.totalMinor, o.currency),
+          [o.shippingLine1, o.shippingLine2, o.shippingCity, o.shippingPostcode].filter(Boolean).join(', '),
+          o.shippingCountryCode,
+        ]),
+      };
+    });
   },
 
   /** GET /admin/customers */
@@ -419,24 +389,23 @@ export const adminController = {
     const parsed = customersQuerySchema.safeParse(req.query);
     if (!parsed.success) return badRequest(res, parsed.error);
 
-    const result = await adminCustomersService.list({ ...parsed.data, limit: EXPORT_ROW_CAP, offset: 0 });
-
-    const csv = csvDocument(
-      ['Customer', 'Email', 'Country', 'Membership', 'Orders', 'Total spent (minor units)', 'Last order', 'Status', 'Joined'],
-      result.customers.map((c) => [
-        c.name,
-        c.email,
-        c.countryCode ?? '',
-        MEMBERSHIP_LABELS[c.membership],
-        c.orders,
-        c.totalSpentMinor,
-        c.lastOrderAt ? new Date(c.lastOrderAt).toISOString() : '',
-        c.blacklisted ? 'Blacklisted' : c.active ? 'Active' : 'Inactive',
-        c.joinedAt.toISOString(),
-      ]),
-    );
-
-    sendCsv(res, 'customers', result.customers.length, result.total, csv);
+    await streamCsv(res, 'customers', ['Customer', 'Email', 'Country', 'Membership', 'Orders', 'Total spent (minor units)', 'Last order', 'Status', 'Joined'], async (tx, limit, offset) => {
+      const result = await adminCustomersService.list({ ...parsed.data, limit, offset }, tx);
+      return {
+        total: result.total,
+        rows: result.customers.map((c) => [
+          c.name,
+          c.email,
+          c.countryCode ?? '',
+          MEMBERSHIP_LABELS[c.membership],
+          c.orders,
+          c.totalSpentMinor,
+          c.lastOrderAt ? new Date(c.lastOrderAt).toISOString() : '',
+          c.blacklisted ? 'Blacklisted' : c.active ? 'Active' : 'Inactive',
+          c.joinedAt.toISOString(),
+        ]),
+      };
+    });
   },
 
   /** POST /admin/customers/:id/blacklist */
@@ -535,26 +504,25 @@ export const adminController = {
     if (!parsed.success) return badRequest(res, parsed.error);
 
     // The current tab and search, as with every other export here.
-    const result = await adminRestockRequestsService.exportRows(parsed.data, EXPORT_ROW_CAP);
-
-    const csv = csvDocument(
-      ['Reference', 'Requested', 'Title', 'Author', 'Format', 'ISBN', 'Customer', 'Email', 'Signed in', 'Status', 'Fulfilled'],
-      result.rows.map((r) => [
-        r.reference ?? '',
-        r.requestedAt.toISOString(),
-        r.title,
-        r.author ?? '',
-        r.format ?? '',
-        r.isbn13,
-        r.name ?? 'Anonymous',
-        r.email ?? '',
-        r.userId !== null ? 'Yes' : 'No',
-        r.status === 'fulfilled' ? 'Fulfilled' : 'Pending',
-        r.fulfilledAt?.toISOString() ?? '',
-      ]),
-    );
-
-    sendCsv(res, 'restock-requests', result.rows.length, result.total, csv);
+    await streamCsv(res, 'restock-requests', ['Reference', 'Requested', 'Title', 'Author', 'Format', 'ISBN', 'Customer', 'Email', 'Signed in', 'Status', 'Fulfilled'], async (tx, limit, offset) => {
+      const result = await adminRestockRequestsService.exportRows({ ...parsed.data, limit, offset }, tx);
+      return {
+        total: result.total,
+        rows: result.rows.map((r) => [
+          r.reference ?? '',
+          r.requestedAt.toISOString(),
+          r.title,
+          r.author ?? '',
+          r.format ?? '',
+          r.isbn13,
+          r.name ?? 'Anonymous',
+          r.email ?? '',
+          r.userId !== null ? 'Yes' : 'No',
+          r.status === 'fulfilled' ? 'Fulfilled' : 'Pending',
+          r.fulfilledAt?.toISOString() ?? '',
+        ]),
+      };
+    });
   },
 
   /** POST /admin/console/restock-requests/:id/fulfil */

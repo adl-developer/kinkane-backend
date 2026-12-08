@@ -7,6 +7,10 @@
 
 * let admins download each referral tile's table as a spreadsheet ([da1569d](https://adl.github.com/adl-developer/kinkane-backend/commit/da1569d5acc5c3e632cb76b921cb75f3fa3507e6)) — [details](changelog/2026-12-08-referral-tile-exports.md)
 
+### Bug Fixes
+
+* show full country names in the Travellers export and keep the referral files adding up ([1ea951f](https://adl.github.com/adl-developer/kinkane-backend/commit/1ea951f24dd7a3ff9a3bb61313d6447a00681d73)) — [details](changelog/2026-12-08-referral-tile-exports.md)
+
 
 ## 2026-12-06
 

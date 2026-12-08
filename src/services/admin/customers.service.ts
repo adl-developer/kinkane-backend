@@ -60,7 +60,7 @@ const membership = sql<AdminMembership>`coalesce((
 ), 'free')`;
 
 export const adminCustomersService = {
-  async list(query: AdminCustomerQuery) {
+  async list(query: AdminCustomerQuery, handle: DbHandle = db) {
     // Every query on this screen is scoped to real customers. A browser the web
     // shop signed up so the cart would have a token is not someone the operator
     // can act on — it has no name, no reachable address and no order — and at
@@ -83,7 +83,7 @@ export const adminCustomersService = {
     const activeSince = new Date(Date.now() - ACTIVE_CUSTOMER_WINDOW_DAYS * 24 * 60 * 60 * 1000);
 
     const [rows, [total], [stats]] = await Promise.all([
-      db
+      handle
         .select({
           id: users.id,
           name: users.name,
@@ -101,13 +101,13 @@ export const adminCustomersService = {
         })
         .from(users)
         .where(where)
-        .orderBy(desc(users.createdAt))
+        .orderBy(desc(users.createdAt), desc(users.id))
         .limit(query.limit)
         .offset(query.offset),
-      db.select({ n: sql<number>`count(*)` }).from(users).where(where),
+      handle.select({ n: sql<number>`count(*)` }).from(users).where(where),
       // The three cards. Unfiltered on purpose — they describe the whole
       // customer base, not the current search, which is what the design shows.
-      db
+      handle
         .select({
           total: sql<number>`count(*)`,
           blacklisted: sql<number>`count(*) filter (where ${users.blacklistedAt} is not null)`,
@@ -117,11 +117,11 @@ export const adminCustomersService = {
     ]);
 
     const [[active], [spend]] = await Promise.all([
-      db
+      handle
         .select({ n: sql<number>`count(*)` })
         .from(users)
         .where(and(gte(users.lastSignInAt, activeSince), countsAsCustomer)),
-      db
+      handle
         .select({ minor: sql<number>`coalesce(sum(${orders.totalMinor}), 0)` })
         .from(orders)
         .where(isNotNull(orders.paidAt)),

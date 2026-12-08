@@ -1,8 +1,10 @@
 import { and, eq, sql, type SQL } from 'drizzle-orm';
-import { db } from '../../db';
+import { db, type Tx } from '../../db';
 import { restockRequests } from '../../db/schema';
 import { likeContains } from '../../lib/escape-like';
 import { shortFormat } from '../restock-requests.service';
+
+type DbHandle = typeof db | Tx;
 
 export type RestockStatusFilter = 'pending' | 'fulfilled';
 
@@ -206,13 +208,13 @@ export const adminRestockRequestsService = {
   },
 
   /**
-   * Every request matching the tab and search, one CSV row each, newest first.
+   * One page of the requests matching the tab and search, one CSV row each, newest first.
    * Flat rather than by card: a spreadsheet wants one row per thing.
    */
-  async exportRows(query: { status?: RestockStatusFilter; q?: string }, cap: number) {
+  async exportRows(query: { status?: RestockStatusFilter; q?: string; limit: number; offset: number }, handle: DbHandle = db) {
     const where = whereFor(query);
     const [rows, [total]] = await Promise.all([
-      db.execute<RequestRow & { title: string; author: string | null; product_form: string | null }>(sql`
+      handle.execute<RequestRow & { title: string; author: string | null; product_form: string | null }>(sql`
         SELECT rr.id, rr.reference, rr.book_id, rr.isbn13, rr.user_id, rr.name, rr.email,
           rr.status, rr.created_at, rr.fulfilled_at, b.title, b.product_form,
           (SELECT bc.person_name FROM book_contributors bc
@@ -223,9 +225,9 @@ export const adminRestockRequestsService = {
         JOIN books b ON b.id = rr.book_id
         WHERE ${where}
         ORDER BY rr.created_at DESC, rr.id DESC
-        LIMIT ${cap}
+        LIMIT ${query.limit} OFFSET ${query.offset}
       `),
-      db.execute<{ n: number }>(sql`
+      handle.execute<{ n: number }>(sql`
         SELECT count(*)::int AS n
         FROM restock_requests rr
         JOIN books b ON b.id = rr.book_id

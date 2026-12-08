@@ -201,13 +201,17 @@ describeIfDb('admin Customers membership column', () => {
   it('exports Membership as a labelled column before Orders', async () => {
     const { adminController } = await import('../controllers/admin/admin.controller');
     let body = '';
+    // The export streams: it writes chunks and then ends.
     const res = {
+      destroyed: false,
+      headersSent: false,
       setHeader: () => res,
       status: () => res,
-      send: (csv: string) => {
-        body = csv;
-        return res;
+      write: (chunk: string) => {
+        body += chunk;
+        return true;
       },
+      end: () => res,
     };
     await adminController.customersExport({ query: { q: PREFIX } } as never, res as never);
 

@@ -1,9 +1,11 @@
 import { and, asc, desc, eq, ilike, isNotNull, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { db } from '../../db';
+import { db, type Tx } from '../../db';
 import { countries, referrals, users } from '../../db/schema';
 import { likeContains } from '../../lib/escape-like';
 import { referralAnalyticsService, type CampaignAnalytics } from '../referral-analytics.service';
+
+type DbHandle = typeof db | Tx;
 
 /**
  * The referral competition, as the admin console sees it.
@@ -178,7 +180,7 @@ export const adminReferralsService = {
   },
 
   /** Every Traveller, paginated, with their own funnel and reach. */
-  async travellers(query: AdminTravellerQuery) {
+  async travellers(query: AdminTravellerQuery, handle: DbHandle = db) {
     const conditions: SQL[] = [isTraveller];
     if (query.q) {
       // Escaped, so a `_` in a username or a `%` typed by mistake matches
@@ -189,7 +191,7 @@ export const adminReferralsService = {
     const where = and(...conditions);
 
     const [rows, [total]] = await Promise.all([
-      db
+      handle
         .select({
           id: users.id,
           name: users.name,
@@ -213,7 +215,7 @@ export const adminReferralsService = {
         .orderBy(...ORDER[query.sort])
         .limit(query.limit)
         .offset(query.offset),
-      db.select({ n: sql<number>`count(*)::int` }).from(users).where(where),
+      handle.select({ n: sql<number>`count(*)::int` }).from(users).where(where),
     ]);
 
     return {
@@ -243,7 +245,7 @@ export const adminReferralsService = {
    * The receiver's country is the one snapshotted at sign-up (what scored),
    * the sender's is their current one.
    */
-  async referrals(query: AdminReferralListQuery) {
+  async referrals(query: AdminReferralListQuery, handle: DbHandle = db) {
     const conditions: SQL[] = [eq(referrals.status, 'active')];
     if (query.q) {
       const like = likeContains(query.q);
@@ -261,7 +263,7 @@ export const adminReferralsService = {
     const where = and(...conditions);
 
     const base = () =>
-      db
+      handle
         .select({
           id: referrals.id,
           signedUpAt: referrals.signedUpAt,
@@ -291,7 +293,7 @@ export const adminReferralsService = {
         .orderBy(desc(referrals.signedUpAt), desc(referrals.id))
         .limit(query.limit)
         .offset(query.offset),
-      db
+      handle
         .select({ n: sql<number>`count(*)::int` })
         .from(referrals)
         .innerJoin(sender, eq(sender.id, referrals.referrerUserId))
