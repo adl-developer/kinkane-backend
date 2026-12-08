@@ -73,6 +73,11 @@ const travellersQuerySchema = pageSchema.extend({
   sort: z.enum(['points', 'signups', 'recent']).default('points'),
 });
 
+// The Countries Reached tile shows two lists side by side; each exports on its own.
+const reachExportQuerySchema = z.object({
+  view: z.enum(['countries', 'continents']).default('countries'),
+});
+
 /** The `:id` of a report route, or undefined after answering 400. */
 function reportIdParam(req: Request, res: Response): number | undefined {
   const id = Number(req.params.id);
@@ -286,6 +291,83 @@ export const adminController = {
   /** GET /admin/console/referrals/countries — countries and continents reached, by full name. */
   async referralCountries(_req: Request, res: Response): Promise<void> {
     res.status(200).json(await adminReferralsService.reach());
+  },
+
+  /** GET /admin/console/referrals/travellers/export — the Travellers table, same search and sort. */
+  async referralTravellersExport(req: Request, res: Response): Promise<void> {
+    const parsed = travellersQuerySchema.safeParse(req.query);
+    if (!parsed.success) return badRequest(res, parsed.error);
+
+    const result = await adminReferralsService.travellers({ ...parsed.data, limit: EXPORT_ROW_CAP, offset: 0 });
+
+    const csv = csvDocument(
+      ['Name', 'Username', 'Email', 'Country', 'Referred by', 'Sent', 'Link clicks', 'Signed up', 'Verified', 'Not verified', 'Countries reached', 'Points', 'Joined'],
+      result.travellers.map((t) => [
+        t.name,
+        t.username ?? '',
+        t.email,
+        t.countryCode ?? '',
+        t.referredBy?.name ?? '',
+        t.invitesSent,
+        t.clicks,
+        t.signups,
+        t.successful,
+        t.pending,
+        t.countriesReached,
+        t.points,
+        t.joinedAt.toISOString(),
+      ]),
+    );
+
+    sendCsv(res, 'referral-travellers', result.travellers.length, result.total, csv);
+  },
+
+  /** GET /admin/console/referrals/list/export — the Referrals Sent table, same search. */
+  async referralListExport(req: Request, res: Response): Promise<void> {
+    const parsed = referralListQuerySchema.safeParse(req.query);
+    if (!parsed.success) return badRequest(res, parsed.error);
+
+    const result = await adminReferralsService.referrals({ ...parsed.data, limit: EXPORT_ROW_CAP, offset: 0 });
+
+    const csv = csvDocument(
+      ['Sender', 'Sender username', 'Sender email', 'Sender country', 'Receiver', 'Receiver username', 'Receiver email', 'Receiver country', 'Signed up', 'Verified'],
+      result.referrals.map((r) => [
+        r.sender.name,
+        r.sender.username ?? '',
+        r.sender.email,
+        r.sender.country ?? 'Unknown',
+        r.receiver.name,
+        r.receiver.username ?? '',
+        r.receiver.email,
+        r.receiver.country ?? 'Unknown',
+        r.signedUpAt.toISOString(),
+        r.verified ? 'Yes' : 'No',
+      ]),
+    );
+
+    sendCsv(res, 'referrals-sent', result.referrals.length, result.total, csv);
+  },
+
+  /** GET /admin/console/referrals/countries/export?view=countries|continents */
+  async referralCountriesExport(req: Request, res: Response): Promise<void> {
+    const parsed = reachExportQuerySchema.safeParse(req.query);
+    if (!parsed.success) return badRequest(res, parsed.error);
+
+    // At most ~200 rows, so no cap is needed.
+    const reach = await adminReferralsService.reach();
+    if (parsed.data.view === 'continents') {
+      const csv = csvDocument(
+        ['Continent', 'Countries', 'Signups'],
+        reach.continents.map((c) => [c.name, c.countries, c.signups]),
+      );
+      return sendCsv(res, 'referral-continents', reach.continents.length, reach.continents.length, csv);
+    }
+
+    const csv = csvDocument(
+      ['Country', 'Code', 'Continent', 'Signups'],
+      reach.countries.map((c) => [c.name, c.code, c.continent ?? '', c.signups]),
+    );
+    sendCsv(res, 'referral-countries', reach.countries.length, reach.countries.length, csv);
   },
 
   /** GET /admin/orders/export */

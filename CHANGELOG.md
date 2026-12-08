@@ -1,6 +1,13 @@
 # Changelog
 
 
+## 2026-12-06
+
+### Bug Fixes
+
+* admin passwords need 8 characters, not 12 ([e80a9ae](https://adl.github.com/adl-developer/kinkane-backend/commit/e80a9aeb2ac42516295cc5a5b50f9bec7dcea124))
+
+
 ## 2026-12-03
 
 ### Features

@@ -1,5 +1,9 @@
 import { readFileSync } from 'fs';
 import * as dotenv from 'dotenv';
+import express from 'express';
+import jwt from 'jsonwebtoken';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 
 /**
@@ -68,6 +72,7 @@ describeIfDb('admin referral analytics and Travellers', () => {
   async function cleanUp(): Promise<void> {
     // Cascades through codes, clicks, invites, referrals and points.
     await db.execute(sql`DELETE FROM users WHERE email LIKE ${EMAIL_PREFIX + '%'}`);
+    await db.execute(sql`DELETE FROM admins WHERE email LIKE ${EMAIL_PREFIX + '%'}`);
   }
 
   async function user(key: string, name: string, country: string | null): Promise<number> {
@@ -338,5 +343,80 @@ describeIfDb('admin referral analytics and Travellers', () => {
       adminCustomersService.list({ referred: 'successful', limit: 1, offset: 0 }),
     ]);
     expect(all.total).toBe(totals.successful);
+  });
+
+  describe('CSV exports, over HTTP', () => {
+    let server: Server;
+    let base: string;
+    let token: string;
+
+    beforeAll(async () => {
+      const { default: adminRoutes } = await import('../routes/admin');
+      const { config } = await import('../config');
+      const [admin] = await db.execute<{ id: number }>(sql`
+        INSERT INTO admins (name, email, password_hash) VALUES ('Ama', ${EMAIL_PREFIX + 'admin@example.com'}, 'x')
+        RETURNING id
+      `);
+      const app = express();
+      app.use('/admin/console', adminRoutes);
+      server = app.listen(0);
+      await new Promise((resolve) => server.once('listening', resolve));
+      base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      token = jwt.sign(
+        { sub: admin.id, email: EMAIL_PREFIX + 'admin@example.com', kind: 'admin', iat: Math.floor(Date.now() / 1000) - 60 },
+        config.jwt.adminSecret!,
+        { expiresIn: 3600 },
+      );
+    });
+
+    afterAll(async () => {
+      await new Promise((resolve) => server?.close(resolve));
+    });
+
+    async function csv(path: string, bearer: string | null = token) {
+      const res = await fetch(`${base}/admin/console${path}`, { headers: bearer ? { authorization: `Bearer ${bearer}` } : {} });
+      const lines = res.status === 200 ? (await res.text()).replace(/^\uFEFF/, '').trim().split(/\r?\n/) : [];
+      return { res, lines };
+    }
+
+    it('needs an admin session', async () => {
+      expect((await csv('/referrals/travellers/export', null)).res.status).toBe(401);
+    });
+
+    it('exports the Travellers table with the same search and sort', async () => {
+      const { res, lines } = await csv(`/referrals/travellers/export?q=${EMAIL_PREFIX}&sort=points`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/csv');
+      expect(lines[0]).toBe('Name,Username,Email,Country,Referred by,Sent,Link clicks,Signed up,Verified,Not verified,Countries reached,Points,Joined');
+      const { travellers, total } = await service.travellers({ q: EMAIL_PREFIX, sort: 'points', limit: 100, offset: 0 });
+      expect(lines).toHaveLength(1 + total);
+      expect(lines.slice(1).map((l) => l.split(',')[0])).toEqual(travellers.map((t) => t.name));
+      expect((await csv('/referrals/travellers/export?sort=nope')).res.status).toBe(400);
+    });
+
+    it('exports every referral sent, by full country name', async () => {
+      const { res, lines } = await csv(`/referrals/list/export?q=${EMAIL_PREFIX}`);
+      expect(res.status).toBe(200);
+      expect(lines[0]).toBe('Sender,Sender username,Sender email,Sender country,Receiver,Receiver username,Receiver email,Receiver country,Signed up,Verified');
+      expect(lines).toHaveLength(1 + 3);
+      const claire = lines.find((l) => l.includes('Claire Martin'))!;
+      expect(claire).toContain(',Nigeria,');
+      expect(claire).toContain(',France,');
+      expect(claire.endsWith(',Yes')).toBe(true);
+    });
+
+    it('exports countries and continents as separate files, matching the tile', async () => {
+      const { totals } = await service.analytics();
+      const countries = await csv('/referrals/countries/export');
+      expect(countries.lines[0]).toBe('Country,Code,Continent,Signups');
+      expect(countries.lines).toHaveLength(1 + totals.countries);
+
+      const continents = await csv('/referrals/countries/export?view=continents');
+      expect(continents.lines[0]).toBe('Continent,Countries,Signups');
+      expect(continents.lines).toHaveLength(1 + totals.continents);
+      expect(continents.res.headers.get('content-disposition')).toContain('referral-continents');
+
+      expect((await csv('/referrals/countries/export?view=cities')).res.status).toBe(400);
+    });
   });
 });

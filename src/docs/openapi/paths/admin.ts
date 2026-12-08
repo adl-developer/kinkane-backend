@@ -516,6 +516,64 @@ export const adminPaths = {
     },
   },
 
+  '/admin/console/referrals/travellers/export': {
+    get: {
+      tags: [TAG],
+      summary: 'Export Travellers as CSV (Travellers tile)',
+      description: 'The Travellers table as a CSV, with the **same search and sort** as the listing. Capped at 5,000 rows, with the same truncation headers and filename as the orders export. Country is the ISO code. The Successful Signups tile exports through `/admin/console/customers/export?referred=successful`.',
+      parameters: [
+        param('q', 'query', { type: 'string', maxLength: 200 }, 'Same search as the listing.'),
+        param('sort', 'query', { type: 'string', enum: ['points', 'signups', 'recent'], default: 'points' }, 'Same ordering as the listing.'),
+      ],
+      responses: {
+        200: {
+          description: 'A CSV attachment.',
+          content: { 'text/csv': { schema: { type: 'string', format: 'binary' } } },
+        },
+        400: json('Validation failed.', ref('ValidationError')),
+        ...adminErrors,
+      },
+    },
+  },
+
+  '/admin/console/referrals/list/export': {
+    get: {
+      tags: [TAG],
+      summary: 'Export referrals sent as CSV (Total Referrals Sent tile)',
+      description: 'One row per referral, newest first, with the **same search** as the listing. Countries are full names (`Unknown` when we could not place the person). Capped at 5,000 rows like the other exports.',
+      parameters: [
+        param('q', 'query', { type: 'string', maxLength: 200 }, 'Same search as the listing.'),
+      ],
+      responses: {
+        200: {
+          description: 'A CSV attachment.',
+          content: { 'text/csv': { schema: { type: 'string', format: 'binary' } } },
+        },
+        400: json('Validation failed.', ref('ValidationError')),
+        ...adminErrors,
+      },
+    },
+  },
+
+  '/admin/console/referrals/countries/export': {
+    get: {
+      tags: [TAG],
+      summary: 'Export countries or continents reached as CSV (Countries Reached tile)',
+      description: 'The tile shows two lists, so each downloads on its own: `view=countries` (default; country, code, continent, signups) or `view=continents` (continent, countries, signups). Sorted by signups, most first. No cap: there are at most ~200 rows.',
+      parameters: [
+        param('view', 'query', { type: 'string', enum: ['countries', 'continents'], default: 'countries' }, 'Which list to export.'),
+      ],
+      responses: {
+        200: {
+          description: 'A CSV attachment.',
+          content: { 'text/csv': { schema: { type: 'string', format: 'binary' } } },
+        },
+        400: json('Validation failed.', ref('ValidationError')),
+        ...adminErrors,
+      },
+    },
+  },
+
   '/admin/console/customers': {
     get: {
       tags: [TAG],
