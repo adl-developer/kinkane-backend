@@ -420,6 +420,12 @@ const envSchema = z.object({
     .string()
     .default('false')
     .transform((v) => v === 'true'),
+  // Hard off-switch for non-development deployments that must never reach
+  // Gardners (staging runs NODE_ENV=production). Wins over ALLOW_IN_DEV.
+  GARDNERS_DROPSHIP_DISABLED: z
+    .string()
+    .default('false')
+    .transform((v) => v === 'true'),
 
   // ── Commerce ────────────────────────────────────────────────────────────────
   // Cart, checkout and order pricing. Everything here is policy, not law we
@@ -1001,6 +1007,7 @@ export const config = {
     accountCode: env.GARDNERS_DROPSHIP_ACCOUNT_CODE,
     defaultTesting: env.GARDNERS_DROPSHIP_DEFAULT_TESTING,
     allowInDev: env.GARDNERS_DROPSHIP_ALLOW_IN_DEV,
+    disabled: env.GARDNERS_DROPSHIP_DISABLED,
   },
   commerce: {
     shipping: {

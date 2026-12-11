@@ -5,6 +5,7 @@
 
 ### Features
 
+* admin CSV exports now download every row instead of stopping at 5,000 ([95071dc](https://adl.github.com/adl-developer/kinkane-backend/commit/95071dc0f987c90af54850cf68d3e5376744336e)) — [details](changelog/2026-12-08-streamed-admin-exports.md)
 * let admins download each referral tile's table as a spreadsheet ([da1569d](https://adl.github.com/adl-developer/kinkane-backend/commit/da1569d5acc5c3e632cb76b921cb75f3fa3507e6)) — [details](changelog/2026-12-08-referral-tile-exports.md)
 
 ### Bug Fixes

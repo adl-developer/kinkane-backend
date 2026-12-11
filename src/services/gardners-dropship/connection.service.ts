@@ -48,6 +48,7 @@ const SFTP_KEEPALIVE_OPTIONS = {
  * defaults to false, so the guarantee holds unless someone consciously sets it.
  */
 export function isDropshipSftpBlocked(): boolean {
+  if (config.gardnersDropship.disabled) return true;
   return config.nodeEnv === 'development' && !config.gardnersDropship.allowInDev;
 }
 
@@ -55,8 +56,8 @@ export function isDropshipSftpBlocked(): boolean {
 export class DropshipSftpBlockedError extends Error {
   constructor() {
     super(
-      'Refusing to contact Gardners SFTP: NODE_ENV is development. ' +
-        'Set GARDNERS_DROPSHIP_ALLOW_IN_DEV=true only if you intend to send real traffic to the supplier.',
+      'Refusing to contact Gardners SFTP: GARDNERS_DROPSHIP_DISABLED=true, or NODE_ENV is development ' +
+        'without GARDNERS_DROPSHIP_ALLOW_IN_DEV=true.',
     );
     this.name = 'DropshipSftpBlockedError';
   }

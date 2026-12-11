@@ -134,16 +134,16 @@ export const fulfilmentService = {
     // The order stays `paid` — which is the truth, since it is genuinely
     // awaiting fulfilment — with a note saying why nothing was submitted.
     if (isDropshipSftpBlocked()) {
-      logger.warn('Skipping Gardners submission: NODE_ENV is development', {
+      logger.warn('Skipping Gardners submission: dropship is disabled in this environment', {
         orderId,
-        hint: 'Set GARDNERS_DROPSHIP_ALLOW_IN_DEV=true only to send real traffic to the supplier',
+        hint: 'GARDNERS_DROPSHIP_DISABLED=true, or NODE_ENV=development without GARDNERS_DROPSHIP_ALLOW_IN_DEV=true',
       });
 
       await db
         .update(orders)
         .set({
           fulfilmentErrorMessage:
-            'Not submitted: Gardners is disabled in development (GARDNERS_DROPSHIP_ALLOW_IN_DEV=false)',
+            'Not submitted: Gardners dropship is disabled in this environment',
           updatedAt: new Date(),
         })
         .where(eq(orders.id, orderId));
