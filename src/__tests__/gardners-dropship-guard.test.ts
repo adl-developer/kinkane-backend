@@ -60,6 +60,17 @@ describe('Gardners SFTP development guard', () => {
     expect(isDropshipSftpBlocked()).toBe(false);
   });
 
+  // Staging runs NODE_ENV=production and must still never reach Gardners.
+  it('blocks in production when GARDNERS_DROPSHIP_DISABLED=true, even with ALLOW_IN_DEV', async () => {
+    const { isDropshipSftpBlocked } = await loadConnection({
+      ...CREDENTIALS,
+      NODE_ENV: 'production',
+      GARDNERS_DROPSHIP_DISABLED: 'true',
+      GARDNERS_DROPSHIP_ALLOW_IN_DEV: 'true',
+    });
+    expect(isDropshipSftpBlocked()).toBe(true);
+  });
+
   it('treats anything other than the literal string "true" as still blocked', async () => {
     for (const value of ['false', '1', 'yes', 'TRUE', '']) {
       const { isDropshipSftpBlocked } = await loadConnection({
