@@ -21,7 +21,7 @@ import { isStatementTimeout, withStatementTimeout, TRENDING_WINDOW_DAYS } from '
 import { TRENDING_SCORED_TYPES, trendingScoreSql } from './interactions.service';
 import {
   buildHasAuthorCondition,
-  buildWorkExclusionCondition,
+  filterExcludedWorks,
   bustPersonalizedFeedCache,
   bustUserExclusions,
   getUserExclusions,
@@ -397,13 +397,13 @@ function likedBooksToWorks(
  * to show them — the books they said they've already read, plus every book
  * they've ever swiped away.
  *
- * The work-level exclusion is applied here, in SQL, rather than by filtering
- * the result array afterwards. Post-filtering would silently return a short
- * list; a WHERE clause lets the search top itself back up to TARGET_RESULTS.
+ * Only the exact book IDs are excluded here. Other editions of those works are
+ * dropped in memory by fetchCandidateBooks (see excludedWorksOf): the SQL form
+ * of that rule folds every row's title with regexes, which stops Postgres using
+ * the HNSW index and turned the search into a 30s+ scan of the whole catalogue.
  */
 export function buildBaseConditions(
   input: { genres: string[]; bookIds: number[]; dislikes: Dislikes },
-  likedBooks: { title: string; authors: string[] }[],
   exclusions: UserExclusions,
 ): SQL[] {
   const formatCondition = buildFormatCondition(resolveFormatIntent(input.genres));
@@ -411,7 +411,7 @@ export function buildBaseConditions(
   return [
     // The rules no tier ever relaxes, the filler included — see
     // buildFillerConditions.
-    ...buildFillerConditions(input, likedBooks, exclusions),
+    ...buildFillerConditions(input, exclusions),
     ...buildDislikeConditions(input.dislikes),
     ...(formatCondition ? [formatCondition] : []),
   ];
@@ -430,29 +430,30 @@ export function buildBaseConditions(
  *     imported rather than restated so the two cannot drift apart on what
  *     sellable means.
  *   - has a named author, which every card and the work dedupe rely on.
- *   - never a book the reader named, shelved or swiped away, nor another
- *     edition of one. The quiz promises not to show a book twice.
+ *   - never a book the reader named, shelved or swiped away. Another edition
+ *     of one is dropped in memory instead — see buildBaseConditions.
  */
 export function buildFillerConditions(
   input: { bookIds: number[] },
-  likedBooks: { title: string; authors: string[] }[],
   exclusions: UserExclusions,
 ): SQL[] {
   // Exact-ID exclusion stays alongside the work-level one: it's indexed and
   // cheap, and it covers the case where the same work is stored under a title
   // spelling that doesn't normalize identically.
   const excludedIds = [...new Set([...input.bookIds, ...exclusions.bookIds])];
-  const workCondition = buildWorkExclusionCondition([
-    ...likedBooksToWorks(likedBooks),
-    ...exclusions.works,
-  ]);
-
   return [
     buildFeedCondition(),
     buildHasAuthorCondition(),
     ...(excludedIds.length > 0 ? [notInArray(books.id, excludedIds)] : []),
-    ...(workCondition ? [workCondition] : []),
   ];
+}
+
+/** The works no tier may return: the books the reader named, plus everything they shelved or rejected. */
+export function excludedWorksOf(
+  likedBooks: { title: string; authors: string[] }[],
+  exclusions: UserExclusions,
+): ExcludedWork[] {
+  return [...likedBooksToWorks(likedBooks), ...exclusions.works];
 }
 
 /**
@@ -1132,7 +1133,9 @@ export async function fetchCandidateBooks(
   baseConditions: SQL[],
   quizGenres: string[],
   fillerConditions: SQL[],
+  excludedWorks: ExcludedWork[] = [],
 ): Promise<CandidateRow[]> {
+  const workExclusions: UserExclusions = { bookIds: [], works: excludedWorks };
   const distanceExpr = sql`${books.embedding} <=> ${vectorLiteral}::vector`;
   const candidateColumns = {
     id: books.id,
@@ -1173,18 +1176,32 @@ export async function fetchCandidateBooks(
 
   // First named A01 author per book, for the work key both tiers dedupe on. Every candidate
   // has one (buildHasAuthorCondition), so a miss here only means the key falls back to title.
-  const fetchFirstAuthors = async (ids: number[]): Promise<Map<number, string>> => {
+  // Also marks the rows that are another edition of an excluded work, from the same
+  // contributor rows, so every tier can skip them.
+  const fetchFirstAuthors = async (
+    rows: { id: number; title: string }[],
+  ): Promise<{ firstAuthor: Map<number, string>; excluded: Set<number> }> => {
     const firstAuthor = new Map<number, string>();
-    if (ids.length === 0) return firstAuthor;
+    const excluded = new Set<number>();
+    if (rows.length === 0) return { firstAuthor, excluded };
     const contributorRows = await db
       .select({ bookId: bookContributors.bookId, personName: bookContributors.personName })
       .from(bookContributors)
-      .where(and(inArray(bookContributors.bookId, ids), eq(bookContributors.role, 'A01')))
+      .where(and(inArray(bookContributors.bookId, rows.map((r) => r.id)), eq(bookContributors.role, 'A01')))
       .orderBy(bookContributors.sequenceNumber);
+    const contributorsById = new Map<number, { role: string; personName: string | null }[]>();
     for (const c of contributorRows) {
       if (c.personName?.trim() && !firstAuthor.has(c.bookId)) firstAuthor.set(c.bookId, c.personName);
+      const list = contributorsById.get(c.bookId) ?? [];
+      list.push({ role: 'A01', personName: c.personName });
+      contributorsById.set(c.bookId, list);
     }
-    return firstAuthor;
+    if (excludedWorks.length > 0) {
+      const withContributors = rows.map((r) => ({ ...r, contributors: contributorsById.get(r.id) ?? [] }));
+      const kept = new Set(filterExcludedWorks(withContributors, workExclusions).map((r) => r.id));
+      for (const r of rows) if (!kept.has(r.id)) excluded.add(r.id);
+    }
+    return { firstAuthor, excluded };
   };
 
   // Attaches genreCount/hasPrice (the two DedupeCandidate fields not directly on `books`)
@@ -1230,8 +1247,9 @@ export async function fetchCandidateBooks(
   // short, once more on the wide pool — from scratch, so a strict row first seen
   // in the wide pass is scored with the rest of the strict tier rather than
   // skipped as one already considered.
-  const tierVectorRows = async (rows: Awaited<ReturnType<typeof fetchRows>>) => {
-    const firstAuthor = await fetchFirstAuthors(rows.map((r) => r.id));
+  const tierVectorRows = async (allRows: Awaited<ReturnType<typeof fetchRows>>) => {
+    const { firstAuthor, excluded } = await fetchFirstAuthors(allRows);
+    const rows = allRows.filter((r) => !excluded.has(r.id));
     const keyOf = (row: { id: number; title: string }) => workKey(row.title, firstAuthor.get(row.id) ?? null);
 
     const strict = dedupeByWork(await withScoring(rows.filter(isStrict), firstAuthor))
@@ -1298,10 +1316,10 @@ export async function fetchCandidateBooks(
         const batch = await fetchFallbackBatch(baseConditions, extra, excludeIds, take, remainingMs);
         if (batch === null) break fallback;
 
-        const batchAuthors = await fetchFirstAuthors(batch.map((r) => r.id));
+        const { firstAuthor: batchAuthors, excluded: batchExcluded } = await fetchFirstAuthors(batch);
         for (const row of batch) {
           excludeIds.push(row.id);
-          if (needed() <= 0) continue;
+          if (needed() <= 0 || batchExcluded.has(row.id)) continue;
           const key = workKey(row.title, batchAuthors.get(row.id) ?? null);
           if (seenWorks.has(key)) continue;
           seenWorks.add(key);
@@ -1320,10 +1338,10 @@ export async function fetchCandidateBooks(
   for (let batchNo = 0; batchNo < FILLER_MAX_BATCHES && needed() > 0; batchNo += 1) {
     const take = needed() * GENRE_FALLBACK_HEADROOM;
     const batch = await fetchFillerBatch(fillerConditions, excludeIds, take);
-    const batchAuthors = await fetchFirstAuthors(batch.map((r) => r.id));
+    const { firstAuthor: batchAuthors, excluded: batchExcluded } = await fetchFirstAuthors(batch);
     for (const row of batch) {
       excludeIds.push(row.id);
-      if (needed() <= 0) continue;
+      if (needed() <= 0 || batchExcluded.has(row.id)) continue;
       const key = workKey(row.title, batchAuthors.get(row.id) ?? null);
       if (seenWorks.has(key)) continue;
       seenWorks.add(key);
@@ -1435,10 +1453,16 @@ export const recommendationsService = {
     //    who hasn't seen a recommendation list to swipe on yet. Their swipes
     //    land on the guest session and start applying once registration moves
     //    them to a user row.
-    const baseConditions: SQL[] = buildBaseConditions(input, likedBooks, EMPTY_EXCLUSIONS);
-    const fillerConditions: SQL[] = buildFillerConditions(input, likedBooks, EMPTY_EXCLUSIONS);
+    const baseConditions: SQL[] = buildBaseConditions(input, EMPTY_EXCLUSIONS);
+    const fillerConditions: SQL[] = buildFillerConditions(input, EMPTY_EXCLUSIONS);
 
-    const candidateRows = await fetchCandidateBooks(vectorLiteral, baseConditions, input.genres, fillerConditions);
+    const candidateRows = await fetchCandidateBooks(
+      vectorLiteral,
+      baseConditions,
+      input.genres,
+      fillerConditions,
+      excludedWorksOf(likedBooks, EMPTY_EXCLUSIONS),
+    );
     const padded = candidateRows.some((r) => r.filler);
 
     if (candidateRows.length === 0) {
@@ -1807,10 +1831,16 @@ async function computeRecommendations(
   const queryVector = await generatePreferenceVector(input, likedBooks);
   const vectorLiteral = `[${queryVector.join(',')}]`;
 
-  const baseConditions: SQL[] = buildBaseConditions(input, likedBooks, exclusions);
-  const fillerConditions: SQL[] = buildFillerConditions(input, likedBooks, exclusions);
+  const baseConditions: SQL[] = buildBaseConditions(input, exclusions);
+  const fillerConditions: SQL[] = buildFillerConditions(input, exclusions);
 
-  const candidateRows = await fetchCandidateBooks(vectorLiteral, baseConditions, input.genres, fillerConditions);
+  const candidateRows = await fetchCandidateBooks(
+    vectorLiteral,
+    baseConditions,
+    input.genres,
+    fillerConditions,
+    excludedWorksOf(likedBooks, exclusions),
+  );
   const padded = candidateRows.some((r) => r.filler);
 
   let results: RecommendationItem[];

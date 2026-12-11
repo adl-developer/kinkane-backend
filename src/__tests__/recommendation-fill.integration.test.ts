@@ -278,6 +278,40 @@ describeIfDb('recommendation list fill', () => {
     expect(keys.slice(23).every((k) => k.startsWith('genre-'))).toBe(true);
   });
 
+  it('skips other editions of excluded works in every tier and still fills', async () => {
+    const { books } = await import('../db/schema');
+    const confine = [
+      feed.buildFeedCondition(),
+      exclusions.buildHasAuthorCondition(),
+      sql`${books.recordReference} LIKE ${REF + '%'}`,
+      sql`${books.recordReference} NOT LIKE ${REF + 'ed-%'}`,
+      sql`${books.recordReference} NOT LIKE ${REF + 'fb-%'}`,
+      sql`${books.recordReference} NOT LIKE ${REF + 'fl-%'}`,
+    ];
+    const work = (title: string, author: string) => ({
+      title: exclusions.normalizeForMatch(title),
+      author: exclusions.normalizeForMatch(author),
+    });
+    // One work from each tier: strict (both editions of C), reach and genre fallback.
+    // The SQL never sees these — they are matched in memory, by title and author.
+    const excluded = [
+      work('Strict C', 'Esi Boateng'),
+      work('Reach 3', 'Reach Author 3'),
+      work('Genre 0', 'Genre Author 0'),
+    ];
+
+    const rows = await svc.fetchCandidateBooks(axis(0), confine, ['crime'], confine, excluded);
+    const keyById = new Map([...ids].map(([k, v]) => [v, k]));
+    const keys = rows.map((r) => keyById.get(r.id)!);
+
+    expect(rows).toHaveLength(50);
+    expect(keys.filter((k) => k.startsWith('strict-c'))).toHaveLength(0);
+    expect(keys).not.toContain('reach-3');
+    expect(keys).not.toContain('genre-0');
+    // A same-titled book by a different author is a different work and survives.
+    expect(keys).toContain('strict-b');
+  });
+
   it('reads a wider pool when a full one collapses into too few works', async () => {
     const { books } = await import('../db/schema');
     const rows = await svc.fetchCandidateBooks(
